@@ -249,7 +249,7 @@ export function mount(root, app) {
 
   // height of the timeline
   const setTall = (px) => { const v = clamp(px, 190, Math.max(220, innerHeight - 330)); editor.style.setProperty('--tl-h', `${v}px`); return v; };
-  setTall(Number(pref.get('tlHeight', 272)));
+  setTall(Number(pref.get('tlHeight', clamp(Math.round(innerHeight * 0.37), 272, 400))));
   grab.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     grab.setPointerCapture(e.pointerId);
@@ -603,9 +603,15 @@ export function mount(root, app) {
 
   // ---------- wiring ----------
   const stills = audioOnly ? null : new FrameSource({ timeline: tl, videos: store.get().videos });
+  /** In place of the waveform while there is none. */
+  function soundNote() {
+    const p = store.get().measuring;
+    if (p) return `กำลังฟังเสียง… ${Math.round((p.ratio || 0) * 100)}%`;
+    return app.measureFailed ? 'อ่านเสียงในไฟล์นี้ไม่ได้' : '';
+  }
   function syncTimeline() {
     const n = now();
-    timeline.set({ program: n.program, clips: n.clips, gaps: n.gaps, bands: bandTimes(), compose: compose(), assets: app.assets, frames: stills, layer: layer(), kind: tl.kind, selection: sel });
+    timeline.set({ program: n.program, clips: n.clips, gaps: n.gaps, bands: bandTimes(), compose: compose(), assets: app.assets, frames: stills, layer: layer(), sound: soundNote(), kind: tl.kind, selection: sel });
   }
   function showTime() {
     clock.firstChild.textContent = fmt(player.T);

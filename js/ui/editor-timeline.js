@@ -6,14 +6,15 @@ import { h, icon } from './dom.js';
 import { formatTime, formatDuration } from '../core/time.js';
 import { tracksOf } from '../core/compose.js';
 import { speedLabel, isNormal } from '../core/speed.js';
+import { quietOf } from '../core/textedit.js';
 
 const RULER = 26;
 const TRACK = 30;
 const PAD = 10;    // room before 0:00, so the playhead and its cap show whole
 const NAME = 18;   // strip with a main clip's name and length
-const FILM = 42;   // its stills
-const WAVE = 20;   // its sound, under them
-const AUDIO_MAIN = 84;
+const FILM = 40;   // its stills
+// its sound, under them. What people cut by, so it gets all the room the panel has left
+const WAVE = { min: 60, max: 190, none: 26 };
 const GAP = 6;
 const NOTCH = 13;  // under the main track: marks where something was removed
 const HEAD = 44;   // px: track heads on the left
@@ -23,6 +24,36 @@ const MAX_PPS = 2000;
 const TICKS = [0.01, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
 const KIND_LABEL = { image: 'ภาพ', video: 'วิดีโอ', audio: 'เสียง' };
 const KIND_ICON = { text: 'text', image: 'image', video: 'film', audio: 'music' };
+
+// loudness in blocks of 64 values: a pixel of a long recording covers thousands of them
+const BLOCK = 64;
+const blocks = new WeakMap();
+function blocksOf(peaks) {
+  let b = blocks.get(peaks);
+  if (b) return b;
+  const n = Math.ceil(peaks.length / BLOCK);
+  b = { max: new Uint8Array(n), sum: new Uint16Array(n) };
+  for (let i = 0; i < peaks.length; i++) { const k = i >> 6; b.sum[k] += peaks[i]; if (peaks[i] > b.max[k]) b.max[k] = peaks[i]; }
+  blocks.set(peaks, b);
+  return b;
+}
+/** Loudest and mean level of values i0..i1, 0–1. */
+function levelOf(peaks, i0, i1) {
+  let m = 0;
+  let sum = 0;
+  if (i1 - i0 <= BLOCK * 4) {
+    for (let i = i0; i < i1; i++) { sum += peaks[i]; if (peaks[i] > m) m = peaks[i]; }
+    return { max: m / 255, mean: i1 > i0 ? sum / (i1 - i0) / 255 : 0 };
+  }
+  const b = blocksOf(peaks);
+  const k0 = Math.floor(i0 / BLOCK);
+  const k1 = Math.min(b.max.length, Math.ceil(i1 / BLOCK));
+  for (let k = k0; k < k1; k++) { sum += b.sum[k]; if (b.max[k] > m) m = b.max[k]; }
+  return { max: m / 255, mean: sum / ((k1 - k0) * BLOCK) / 255 };
+}
+
+/** The stretch without sound that source time t is in, if any. */
+const muteAt = (layer, t) => layer?.mute?.find((m) => t >= m.start - 0.01 && t < m.end - 0.01) || null;
 
 const rounded = (g, x, y, w, hh, r) => { g.beginPath(); g.roundRect(x, y, Math.max(0, w), hh, Math.min(r, Math.max(0, w) / 2)); };
 
@@ -89,7 +120,8 @@ export class EditorTimeline {
    * @param {object} d.compose
    * @param {import('../render/assets.js').AssetLibrary} d.assets
    * @param {import('../media/frames.js').FrameSource|null} d.frames
-   * @param {{rate,peaks}|null} d.layer      waveform of the recordings (source time)
+   * @param {{rate,peaks,mute}|null} d.layer waveform of the recordings (source time)
+   * @param {string} d.sound                 what to say in its place while there is none
    * @param {'video'|'audio'} d.kind
    * @param {object|null} d.selection
    */
@@ -109,7 +141,7 @@ export class EditorTimeline {
   }
 
   get kind() { return this.data?.kind || 'video'; }
-  get mainH() { return this.kind === 'audio' ? AUDIO_MAIN : NAME + FILM + WAVE; }
+  get filmH() { return this.kind === 'audio' ? 0 : FILM; }
   /** Length shown: the program, or further when a clip runs past its end, plus room to work in. */
   get length() {
     const d = this.data;
@@ -127,11 +159,16 @@ export class EditorTimeline {
     const rows = [];
     let y = 0;
     const add = (r, gap = GAP) => { rows.push({ ...r, y }); y += r.h + gap; };
-    if (d.kind !== 'audio') tracksOf(d.compose, 'overlay').forEach((t) => add({ type: 'track', lane: 'overlay', id: t.id, h: TRACK }));
-    add({ type: 'main', h: this.mainH }, NOTCH);
-    tracksOf(d.compose, 'audio').forEach((t) => add({ type: 'track', lane: 'audio', id: t.id, h: TRACK }));
-    // few tracks: sit in the middle of the panel, like a bench with room above and below
+    const over = d.kind === 'audio' ? [] : tracksOf(d.compose, 'overlay');
+    const under = tracksOf(d.compose, 'audio');
     const vh = this.scroll.clientHeight || 220;
+    const free = vh - RULER - 18 - (over.length + under.length) * (TRACK + GAP) - NAME - this.filmH - NOTCH;
+    const deaf = d.layer?.mute?.length && d.program.parts.every((p) => p.segments.every((s) => muteAt(d.layer, s.srcStart)));
+    this.wave = deaf && this.filmH ? WAVE.none : Math.max(WAVE.min, Math.min(WAVE.max, free));
+    over.forEach((t) => add({ type: 'track', lane: 'overlay', id: t.id, h: TRACK }));
+    add({ type: 'main', h: NAME + this.filmH + this.wave }, NOTCH);
+    under.forEach((t) => add({ type: 'track', lane: 'audio', id: t.id, h: TRACK }));
+    // few tracks: sit in the middle of the panel, like a bench with room above and below
     const top = RULER + Math.max(8, Math.floor((vh - RULER - y) / 2));
     for (const r of rows) r.y += top;
     this.rows = rows;
@@ -423,7 +460,7 @@ export class EditorTimeline {
     const v = (n) => cs.getPropertyValue(n).trim();
     this.colors = {
       bg: v('--bg'), panel: v('--panel'), raised: v('--raised'), rule: v('--rule'), ink: v('--ink'), ink2: v('--ink-2'), ink3: v('--ink-3'),
-      accent: v('--accent'), wave: v('--wave'), waveBg: v('--wave-bg'), warn: v('--warn'), speed: v('--speed'),
+      accent: v('--accent'), wave: v('--wave'), waveTop: v('--wave-top'), waveBg: v('--wave-bg'), quiet: v('--wave-quiet'), warn: v('--warn'), speed: v('--speed'),
       strip: v('--clip-strip'), text: v('--clip-text'), image: v('--clip-pic'), video: v('--clip-pic'), audio: v('--clip-audio'), font: v('--font'), mono: v('--mono'),
     };
     return this.colors;
@@ -589,6 +626,68 @@ export class EditorTimeline {
     }
   }
 
+  /**
+   * The sound of a main clip: loudest level (light) with the mean level in it (bright), and the quiet stretches
+   * as dark gaps with their length. Read through the speed changes, one stretch of the recording per pixel.
+   */
+  #sound({ g, C, vw, t0 }, gr, { x, w, xa, top, wh, loc }) {
+    const L = this.data.layer;
+    const say = (text) => {
+      g.fillStyle = C.ink2;
+      g.font = `400 12px ${C.font}`;
+      g.fillText(text, Math.max(xa, 0) + 11, top + wh / 2 + 1, Math.max(10, x + w - Math.max(xa, 0) - 20));
+    };
+    if (!L?.peaks) { if (this.data.sound) say(this.data.sound); return; }
+    const mute = muteAt(L, gr.segs[0].srcStart);
+    if (mute) { say(mute.why === 'none' ? 'ไฟล์นี้ไม่มีเสียง' : 'แทร็กเสียงของไฟล์นี้ว่างเปล่า'); return; }
+
+    const mid = top + wh / 2;
+    const half = wh / 2 - 4;
+    const px0 = Math.max(0, Math.floor(x));
+    const px1 = Math.min(vw, Math.ceil(x + w));
+    const quiet = quietOf(L);
+    const cols = [];
+    const holes = [];
+    let prev = loc(Math.max(gr.start, t0 + px0 / this.pps)).src;
+    let q = 0;
+    for (let lo = 0, hi = quiet.length; lo < hi;) { const m = (lo + hi) >> 1; if (quiet[m].end < prev) lo = m + 1; else hi = m; q = lo; }
+    for (let px = px0; px < px1; px++) {
+      const src = loc(Math.min(gr.end, t0 + (px + 1) / this.pps)).src;
+      const i0 = Math.max(0, Math.floor(prev * L.rate));
+      cols.push(levelOf(L.peaks, i0, Math.min(L.peaks.length, Math.max(i0 + 1, Math.ceil(src * L.rate)))));
+      while (q < quiet.length && quiet[q].end < (prev + src) / 2) q++;
+      if (quiet[q] && quiet[q].start <= (prev + src) / 2) {
+        const last = holes[holes.length - 1];
+        if (last && last.b === px && last.q === q) last.b = px + 1; else holes.push({ a: px, b: px + 1, q });
+      }
+      prev = src;
+    }
+    g.fillStyle = C.quiet;
+    for (const k of holes) g.fillRect(k.a, top, k.b - k.a, wh);
+    // one shape per tone: columns side by side would leave seams on a scaled screen
+    const shape = (key, least) => {
+      g.beginPath();
+      g.moveTo(px0, mid);
+      cols.forEach((c, i) => g.lineTo(px0 + i + 0.5, mid - Math.max(least, c[key] * half)));
+      g.lineTo(px1, mid);
+      for (let i = cols.length - 1; i >= 0; i--) g.lineTo(px0 + i + 0.5, mid + Math.max(least, cols[i][key] * half));
+      g.closePath();
+      g.fill();
+    };
+    g.globalAlpha = (this.data.compose.mainVolume ?? 1) > 0 ? 1 : 0.35;
+    g.fillStyle = C.waveTop;
+    shape('max', 0.5);
+    g.fillStyle = C.wave;
+    shape('mean', 0.5);
+    g.globalAlpha = 1;
+    // how long a pause is, when there is room to say it
+    g.font = `400 11px ${C.font}`;
+    g.fillStyle = C.ink2;
+    g.textAlign = 'center';
+    for (const k of holes) if (k.b - k.a >= 46) g.fillText(`${((k.b - k.a) / this.pps).toFixed(1)} วิ`, (k.a + k.b) / 2, top + wh - 10);
+    g.textAlign = 'left';
+  }
+
   /** One main clip: stills, sound, name, speed. */
   #clipBody({ g, C, vw, t0, X }, r, gr, xa, xb, video, wanted) {
     const d = this.data;
@@ -619,27 +718,7 @@ export class EditorTimeline {
         if (!bmp) wanted.push({ t: L.src, T: a, tol: (slot * (L.speed || 1)) / 2 });
       }
     }
-    // loudness, read through the speed changes (one source stretch per pixel)
-    const top = video ? fy + FILM : fy;
-    const wh = video ? WAVE : r.h - NAME;
-    const L = d.layer;
-    if (L?.peaks) {
-      g.fillStyle = C.wave;
-      const base = top + wh - 1;
-      const mid = top + wh / 2;
-      const px0 = Math.max(0, Math.floor(x));
-      let prev = loc(Math.max(gr.start, t0 + px0 / this.pps)).src;
-      for (let px = px0; px < Math.min(vw, x + w); px++) {
-        const src = loc(Math.min(gr.end, t0 + (px + 1) / this.pps)).src;
-        const i0 = Math.max(0, Math.floor(prev * L.rate));
-        const i1 = Math.min(L.peaks.length, Math.max(i0 + 1, Math.ceil(src * L.rate)), i0 + 4000);
-        let m = 0;
-        for (let i = i0; i < i1; i++) if (L.peaks[i] > m) m = L.peaks[i];
-        const q = m / 255;
-        if (video) { const hh = Math.max(1, q * (wh - 3)); g.fillRect(px, base - hh, 1, hh); } else { const hh = Math.max(0.5, q * (wh / 2 - 3)); g.fillRect(px, mid - hh, 1, hh * 2); }
-        prev = src;
-      }
-    }
+    this.#sound({ g, C, vw, t0 }, gr, { x, w, xa, top: video ? fy + FILM : fy, wh: this.wave, loc });
     // speed over the clip: a line from 0.1× (bottom) to 10× (top), log scale
     const sp = d.compose.speed?.[gr.key];
     const fast = sp && !isNormal(sp);

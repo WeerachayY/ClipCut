@@ -154,6 +154,7 @@ export default {
   // หรือ ffmpegArgs(inputPath, params) ถ้าต้องรันแยก (ช้ากว่า)
   ffmpegArgs(inputPath, params) { return [...]; },
   parseLog(logLines, fileDuration) { return [{ start, end }]; },   // เวลาในไฟล์นั้น
+  fromLevels(levels, rate, params) { return [{ start, end }]; },   // ไม่บังคับ: หาจากระดับเสียงแทน เมื่อ ffmpeg อ่านเสียงไม่ได้
   analysisKeys: ['...'],                     // setting ที่เปลี่ยนแล้วต้องวิเคราะห์ใหม่
 
   detect(ctx, params) { return [ ...candidates ]; },
@@ -217,6 +218,8 @@ export default {
   ffmpegOutput(outPath) { return ['-map', '0:a:0', '-af', '...', '-f', 'f32le', outPath]; },
   collect({ bytes, file }) { return ...; },               // แปลงไฟล์ที่ ffmpeg เขียน (ต่อไฟล์วิดีโอ)
   combine(perFile, duration) { return { ... }; },         // รวมทุกไฟล์เป็นข้อมูลบน timeline เดียว
+  rate: 1000, isSilent(levels) { ... },                   // ไม่บังคับ: layer ที่เป็นระดับเสียง ถ้า ffmpeg อ่านไม่ได้หรือได้แต่ความเงียบ
+                                                          // แอปวัดด้วยตัวถอดรหัสของ browser ให้แทน (js/media/levels.js)
 }
 ```
 

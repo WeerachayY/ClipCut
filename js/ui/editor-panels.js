@@ -16,6 +16,8 @@ import { newId } from '../core/id.js';
 import { TRANSCRIPT_EXT } from '../io/folder.js';
 
 const addTile = (ic, label, hint, onclick) => h('button.add-tile', { type: 'button', onclick }, icon(ic, 20), h('strong', label), hint ? h('span', hint) : null);
+/** Not one of the files has anything to hear. */
+const soundless = (l) => !!l.mute?.length && l.mute.reduce((a, m) => a + m.end - m.start, 0) >= l.peaks.length / l.rate - 0.5;
 const head = (title, ...right) => h('header.panel-head', h('h2', title), right);
 
 /** Overlay or audio clips already on the timeline: click to pick. */
@@ -180,7 +182,7 @@ const silence = {
         ]
         : [
           slider({ label: 'เงียบนานกว่า', min: 0.3, max: 5, step: 0.1, value: pauseMin, fmt: (v) => `${v.toFixed(1)} วิ`, set: (v) => { pauseMin = v; soon(); } }),
-          list.length ? all : h('p.empty', ed.layer() ? 'ไม่พบช่วงที่เงียบนานขนาดนั้น' : 'ไฟล์นี้ไม่มีเสียง'),
+          list.length ? all : h('p.empty', ed.layer() && !soundless(ed.layer()) ? 'ไม่พบช่วงที่เงียบนานขนาดนั้น' : 'ไฟล์นี้ไม่มีเสียง'),
           h('p.hint', 'เว้นหัวท้ายไว้ให้เล็กน้อย เสียงพูดไม่ขาด'),
         ]);
     }

@@ -37,6 +37,18 @@ export default {
     return ['-hide_banner', '-i', inputPath, '-vn', '-sn', '-dn', ...this.ffmpegOutput(p)];
   },
   parseLog: parseSilenceLog,
+  /** The same from measured levels (mean absolute level, `rate` a second), when ffmpeg could not read the sound. */
+  fromLevels(levels, rate, p) {
+    const limit = 10 ** (p.noiseDb / 20) / 1.6; // peaks are about 1.6 × the mean level
+    const out = [];
+    let from = 0;
+    for (let i = 0; i <= levels.length; i++) {
+      if (i < levels.length && levels[i] <= limit) continue;
+      if ((i - from) / rate >= p.minSilence) out.push({ start: from / rate, end: i / rate });
+      from = i + 1;
+    }
+    return out;
+  },
   detect(ctx, p) {
     const ranges = ctx.analysis?.[this.id] || [];
     return ranges.map((r) => ({ role: 'refiner', source: this.id, signal: 'audio', start: r.start, end: r.end, label: `เสียงเงียบ ${formatDuration(r.end - r.start)}` }));

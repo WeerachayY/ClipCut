@@ -186,3 +186,33 @@ test('pauses from the waveform', () => {
   assert.equal(pausesOf({ rate, peaks }, { min: 0.3, pad: 0.1 }).length, 4);
   assert.deepEqual(pausesOf(null), []);
 });
+
+test('a voice that dips to nothing between its vibrations is not a pause', () => {
+  const rate = 1000;
+  const peaks = new Uint8Array(6000);
+  // 100 vibrations a second from 1 to 3 s and from 4 to 6 s: loud for 4 ms, nothing for 6 ms
+  for (let i = 0; i < 6000; i++) if (((i >= 1000 && i < 3000) || i >= 4000) && i % 10 < 4) peaks[i] = 200;
+  peaks[3500] = 200; // a click
+  const r = pausesOf({ rate, peaks }, { min: 0.3, pad: 0 }).map((p) => [+p.start.toFixed(2), +p.end.toFixed(2)]);
+  assert.deepEqual(r, [[0, 1], [2.99, 4]]);
+});
+
+test('files without sound are not pauses', () => {
+  const rate = 1000;
+  const peaks = new Uint8Array(30000).fill(200, 0, 9000); // file 1: sound, then 1 s of quiet; file 2 (10–20 s): no sound track
+  peaks.fill(200, 20000, 30000);
+  const layer = { rate, peaks, mute: [{ start: 10, end: 20, why: 'none' }] };
+  assert.deepEqual(pausesOf(layer, { min: 0.5, pad: 0 }), [{ start: 9, end: 10 }]);
+  assert.deepEqual(pausesOf({ rate, peaks: new Uint8Array(5000), mute: [{ start: 0, end: 5, why: 'none' }] }), []);
+});
+
+test('waveform layer: names files without sound; levels work as a stand-in for silencedetect', async () => {
+  const { default: wave } = await import('../js/plugins/layers/waveform.js');
+  const { default: silence } = await import('../js/plugins/detectors/silence.js');
+  const file = (start, duration) => ({ start, duration });
+  const r = wave.combine([{ data: new Float32Array(2000).fill(0.2), file: file(0, 2) }, { data: null, file: file(2, 3) }, { data: new Float32Array(1000), file: file(5, 1) }], 6);
+  assert.deepEqual(r.mute, [{ start: 2, end: 5, why: 'none' }, { start: 5, end: 6, why: 'silent' }]);
+  const levels = new Float32Array(60000).fill(0.1);
+  levels.fill(0.001, 10000, 40000);
+  assert.deepEqual(silence.fromLevels(levels, 1000, { noiseDb: -35, minSilence: 15 }), [{ start: 10, end: 40 }]);
+});

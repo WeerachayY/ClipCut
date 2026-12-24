@@ -75,26 +75,37 @@ export function pausesOf(layer, { min = 0.8, pad = 0.15, threshold = 14 } = {}) 
   if (!layer?.peaks?.length) return [];
   const { rate, peaks } = layer;
   const blip = 0.04 * rate; // a click inside a pause does not end it
+  const hold = 0.03 * rate; // a voice drops to nothing between its own vibrations: that is not a pause
   const out = [];
-  let from = 0;   // start of the current quiet run
-  let loud = 0;   // consecutive loud samples
+  let from = 0;             // end of the last sound: start of the current quiet run
   const close = (to) => {
     const s = from / rate + (from === 0 ? 0 : pad);
     const e = to / rate - (to >= peaks.length ? 0 : pad);
     if ((to - from) / rate >= min && e - s >= 0.1) out.push({ start: s, end: e });
   };
-  let quiet = true;
+  let first = 0;            // the sound being followed, first to last loud value
+  let last = -1;
+  const settle = () => { if (last >= 0 && last - first + 1 > blip) { close(first); from = last + 1; } };
   for (let i = 0; i < peaks.length; i++) {
-    if (peaks[i] > threshold) {
-      loud++;
-      if (quiet && loud > blip) { close(i - loud + 1); quiet = false; }
-    } else {
-      if (!quiet) { from = i; quiet = true; }
-      loud = 0;
-    }
+    if (peaks[i] <= threshold) continue;
+    if (last < 0 || i - last > hold) { settle(); first = i; }
+    last = i;
   }
-  if (quiet) close(peaks.length);
-  return out;
+  settle();
+  close(peaks.length);
+  // a file without sound is not a pause
+  if (!layer.mute?.length) return out;
+  return layer.mute.reduce((list, m) => list.flatMap((p) => (p.end <= m.start || p.start >= m.end ? [p]
+    : [{ start: p.start, end: m.start }, { start: m.end, end: p.end }].filter((x) => x.end - x.start >= min))), out);
+}
+
+const quietCache = new WeakMap();
+/** Every quiet stretch worth seeing on the timeline, from a quarter of a second up. */
+export function quietOf(layer) {
+  if (!layer?.peaks?.length) return [];
+  let q = quietCache.get(layer.peaks);
+  if (!q) { q = pausesOf(layer, { min: 0.25, pad: 0 }); quietCache.set(layer.peaks, q); }
+  return q;
 }
 
 // ---------- where sound starts and stops ----------

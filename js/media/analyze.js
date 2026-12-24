@@ -3,6 +3,7 @@
 import { detectors, mediaLayers } from '../core/registry.js';
 import { mergeRanges } from '../core/plan.js';
 import { ffmpeg } from './ffmpeg.js';
+import { levelsViaBrowser } from './levels.js';
 
 /** Codec summary lines ("Stream #0:0 ... Video: h264 ...") so we can warn when files differ. */
 export async function readStreamInfo(files) {
@@ -92,13 +93,28 @@ export async function runMediaAnalysis({ videos, timeline, settings, only, layer
     const outs = [...shared.flatMap((d) => d.ffmpegOutput(params(d))), ...layHere.flatMap((l) => l.ffmpegOutput(outPath(l)))];
     if (outs.length) {
       const { code, log } = await ffmpeg.run(['-hide_banner', '-i', paths[i], ...outs], { onTime: progress });
-      if (code !== 0) throw new Error(`วิเคราะห์ ${f.name} ไม่สำเร็จ (ffmpeg code ${code})`);
-      for (const d of shared) ranges[d.id].push(...toGlobal(d.parseLog(log, f.duration), f));
-      for (const l of layHere) {
-        const bytes = await ffmpeg.readFile(outPath(l));
-        await ffmpeg.deleteFile(outPath(l)).catch(() => {});
-        perFile[l.id].push({ data: l.collect({ bytes, file: f }), file: f });
+      const data = {};
+      if (code === 0) {
+        for (const l of layHere) {
+          data[l.id] = l.collect({ bytes: await ffmpeg.readFile(outPath(l)), file: f });
+          await ffmpeg.deleteFile(outPath(l)).catch(() => {});
+        }
       }
+      // ffmpeg does not know the codec, or heard nothing: let the browser's decoder have a go
+      const level = layHere.find((l) => l.isSilent);
+      let heard = null;
+      if (code !== 0 || (level && level.isSilent(data[level.id]))) {
+        const alt = await levelsViaBrowser(videos[i].file, level?.rate || 1000, { onTime: progress }).catch(() => null);
+        if (alt && !(level && level.isSilent(alt))) heard = alt;
+        if (code !== 0 && !alt) throw new Error(`วิเคราะห์ ${f.name} ไม่สำเร็จ (ffmpeg code ${code})`);
+        if (alt && level && (heard || code !== 0)) data[level.id] = alt;
+      }
+      const nothing = level && level.isSilent(data[level.id] || []); // an empty sound track is not one long pause
+      for (const d of shared) {
+        const found = heard ? d.fromLevels?.(heard, level?.rate || 1000, params(d)) || [] : nothing ? [] : d.parseLog(log, f.duration);
+        ranges[d.id].push(...toGlobal(found, f));
+      }
+      for (const l of layHere) perFile[l.id].push({ data: data[l.id] || null, file: f });
     }
     for (const d of alone) {
       const { code, log } = await ffmpeg.run(d.ffmpegArgs(paths[i], params(d)), { onTime: progress });

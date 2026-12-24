@@ -395,6 +395,7 @@ const app = {
     let shown = -1;
     const say = (ratio) => { if (same() && Math.abs(ratio - shown) >= 0.01) { shown = ratio; store.set({ measuring: { ratio } }); } };
     measureAgain = false;
+    app.measureFailed = false;
     app.measuring = (async () => {
       try {
         if (only.length || layers.length) {
@@ -419,6 +420,7 @@ const app = {
           if (same()) store.set({ compat: { ok: sigs.every((x) => x === sigs[0]), sigs } });
         }
       } catch (e) {
+        if (same()) app.measureFailed = true;
         if (same() && !app.exporting) { console.warn('measure', e); toast('ฟังเสียงในไฟล์ไม่สำเร็จ คลื่นเสียงและการหาช่วงเงียบจะใช้ไม่ได้', 'error', 8000); }
       } finally {
         app.measuring = null;
