@@ -66,6 +66,37 @@ export function lineStates(spans, pieces) {
   });
 }
 
+/**
+ * Pauses longer than `min` seconds, from the waveform layer, shrunk by `pad` on both sides so the first and
+ * last sounds around them are not clipped. Pauses at the very start and end of the recording lose no padding there.
+ * @returns {{start:number, end:number}[]}
+ */
+export function pausesOf(layer, { min = 0.8, pad = 0.15, threshold = 14 } = {}) {
+  if (!layer?.peaks?.length) return [];
+  const { rate, peaks } = layer;
+  const blip = 0.04 * rate; // a click inside a pause does not end it
+  const out = [];
+  let from = 0;   // start of the current quiet run
+  let loud = 0;   // consecutive loud samples
+  const close = (to) => {
+    const s = from / rate + (from === 0 ? 0 : pad);
+    const e = to / rate - (to >= peaks.length ? 0 : pad);
+    if ((to - from) / rate >= min && e - s >= 0.1) out.push({ start: s, end: e });
+  };
+  let quiet = true;
+  for (let i = 0; i < peaks.length; i++) {
+    if (peaks[i] > threshold) {
+      loud++;
+      if (quiet && loud > blip) { close(i - loud + 1); quiet = false; }
+    } else {
+      if (!quiet) { from = i; quiet = true; }
+      loud = 0;
+    }
+  }
+  if (quiet) close(peaks.length);
+  return out;
+}
+
 // ---------- where sound starts and stops ----------
 const edgeCache = new WeakMap();
 

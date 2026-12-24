@@ -60,6 +60,14 @@ export function speedAt(sp, u) {
   return p[p.length - 1].y;
 }
 
+/** The part of a speed setting between positions a and b (0..1): what a split or trimmed clip keeps. */
+export function sliceSpeed(sp, a, b) {
+  const s = normalizeSpeed(sp);
+  if (s.mode !== 'curve' || (a <= 1e-6 && b >= 1 - 1e-6) || b - a < 1e-6) return sp;
+  const pts = [{ x: a, y: speedAt(s, a) }, ...s.points.filter((p) => p.x > a + 1e-4 && p.x < b - 1e-4), { x: b, y: speedAt(s, b) }];
+  return { ...s, curve: 'custom', points: pts.map((p) => ({ x: (p.x - a) / (b - a), y: +p.y.toFixed(4) })) };
+}
+
 const STEPS = 1024;
 
 /**

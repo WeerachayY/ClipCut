@@ -172,6 +172,38 @@ export function pruneTracks(c) {
   return { ...c, tracks: c.tracks.filter((t) => used.has(t.id)) };
 }
 
+/**
+ * After the main track changed length or order: every clip stays on the content it was placed on.
+ * @param {(T:number)=>number} map   old program time -> new program time
+ * @param {{oldEnd:number, newEnd:number, mediaLength?:(clip)=>number}} o
+ */
+export function rippleClips(c, map, { oldEnd, newEnd, mediaLength = () => Infinity }) {
+  let changed = false;
+  const moved = c.clips.map((k) => {
+    const start = Math.max(0, map(k.start));
+    let { duration } = k;
+    // music laid to the end of the video keeps ending with it
+    if (k.kind === 'audio' && Math.abs(end(k) - oldEnd) < 0.1) duration = Math.max(MIN, Math.min(newEnd - start, mediaLength(k) - (k.offset || 0)));
+    if (Math.abs(start - k.start) < 1e-6 && Math.abs(duration - k.duration) < 1e-6) return k;
+    changed = true;
+    return { ...k, start, duration };
+  });
+  return changed ? untangle({ ...c, clips: moved }) : c;
+}
+
+/** Clips of one track that ended up on top of each other move to another track of the same lane. */
+function untangle(c) {
+  let out = { ...c, clips: [] };
+  for (const k of [...c.clips].sort((a, b) => a.start - b.start)) {
+    if (fits(out, k.track, k.start, end(k))) { out = { ...out, clips: [...out.clips, k] }; continue; }
+    const { id, track: _track, ...rest } = k;
+    const r = addClip(out, rest);
+    out = { ...r.compose, clips: r.compose.clips.map((x) => (x.id === r.id ? { ...x, id } : x)) };
+  }
+  const place = new Map(c.clips.map((k, i) => [k.id, i]));
+  return pruneTracks({ ...out, clips: out.clips.sort((a, b) => place.get(a.id) - place.get(b.id)) });
+}
+
 export function setSpeed(c, pieceKey, sp) {
   const speed = { ...c.speed };
   if (!sp || isNormal(sp)) delete speed[pieceKey]; else speed[pieceKey] = sp;

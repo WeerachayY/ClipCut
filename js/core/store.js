@@ -24,17 +24,17 @@ export function initialState() {
     anchorMode: 'linear',
     analysis: {},            // {detectorId: [{start,end}] global}
     analysisKey: null,       // which videos the analysis belongs to
+    dismissed: [],           // [{start,end}] suggested cuts the user waved away (source time)
+    measuring: null,         // {message, ratio} while the recordings are being listened to (waveform, silence)
     layers: {},              // media layers (e.g. waveform): {layerId: {key, version, ...data}}, kept with the job
-    layerProgress: {},       // {layerId: 0..1} while a layer is being built
     edit: emptyEdit(),       // cut points and piece states, see core/cuts.js
     detectorSettings: defaultDetectorSettings(),
     exportProfile: 'copy',
     exportOptions: {},
     exportExtras: {},        // {extraId: {on, ...options}} for side files such as captions
-    arrange: emptyArrange(), // "pick and arrange pieces" mode of the export step (core/arrange.js)
-    compose: emptyCompose(), // overlays, music and speeds of step "แต่ง" (core/compose.js)
+    arrange: emptyArrange(), // order and names of the clips, one file per clip (core/arrange.js)
+    compose: emptyCompose(), // text, pictures, music and speeds (core/compose.js)
     outputBase: '',
-    selection: null,         // {type:'piece', key} | {type:'mark', id}
     savedAt: null,
   };
 }
@@ -70,6 +70,7 @@ export function serializeProject(s) {
     anchorMode: s.anchorMode,
     analysis: s.analysis,
     analysisKey: s.analysisKey,
+    dismissed: s.dismissed,
     edit: s.edit,
     detectorSettings: s.detectorSettings,
     exportProfile: s.exportProfile,
@@ -103,12 +104,13 @@ export function restoreProject(saved, videos) {
     anchorMode: saved.anchorMode || 'linear',
     analysis: saved.analysis || {},
     analysisKey: saved.analysisKey || null,
+    dismissed: saved.dismissed || [],
     edit,
     detectorSettings: { ...defaultDetectorSettings(), ...(saved.detectorSettings || {}) },
     exportProfile: saved.exportProfile || 'copy',
     exportOptions: saved.exportOptions || {},
     exportExtras: saved.exportExtras || {},
-    arrange: { ...emptyArrange(), ...(saved.arrange || {}) },
+    arrange: { ...emptyArrange(), ...(saved.arrange || {}), v: saved.arrange?.v || 1 }, // 1 = before the one-screen editor (core/maintrack.js upgradeWork)
     compose: { ...emptyCompose(), ...(saved.compose || {}) },
     outputBase: saved.outputBase || '',
   };

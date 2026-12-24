@@ -26,7 +26,7 @@ export function jobSummary({ videos = [], edit }) {
   if (!duration || !edit) return { files: videos.length, duration, cut: 0, kept: duration, marks: 0, parts: 1 };
   const cut = piecesOf(edit, duration).filter((p) => p.status === 'delete').reduce((a, p) => a + (p.end - p.start), 0);
   const parts = toPlanInput(edit, duration).splits.length + 1;
-  return { files: videos.length, duration, cut, kept: Math.max(0, duration - cut), marks: edit.marks.length, parts };
+  return { files: videos.length, duration, cut, kept: Math.max(0, duration - cut), marks: edit.marks.filter((m) => m.origin !== 'file').length, parts };
 }
 
 /** Badge on a job card. */
@@ -34,7 +34,7 @@ export function jobStatus(job) {
   if (job.missing) return { id: 'missing', label: 'หาไฟล์ไม่เจอ' };
   if (job.exportedAt && job.exportedAt >= (job.editedAt || 0)) return { id: 'exported', label: 'ส่งออกแล้ว' };
   if (job.exportedAt) return { id: 'changed', label: 'แก้หลังส่งออก' };
-  if (job.summary?.marks) return { id: 'editing', label: 'กำลังตรวจ' };
+  if (job.summary?.marks || job.summary?.made) return { id: 'editing', label: 'กำลังตัดต่อ' };
   return { id: 'new', label: 'ยังไม่ได้ตัด' };
 }
 

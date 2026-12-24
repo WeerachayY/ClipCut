@@ -37,6 +37,20 @@ export function clear(el, ...children) {
 }
 
 const P = {
+  text: '<path d="M5 7V5h14v2M12 5v14M9 19h6"/>',
+  image: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.6"/><path d="M4 17.5l5-4.5 3.5 3 3-2.5 5 4"/>',
+  volume: '<path d="M4 10v4h3.5L12 18V6l-4.5 4z"/><path d="M15.5 9.3a4 4 0 0 1 0 5.4M18 7a7.2 7.2 0 0 1 0 10"/>',
+  mute: '<path d="M4 10v4h3.5L12 18V6l-4.5 4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/>',
+  cutHere: '<path d="M12 3v18"/><path d="M8.5 7H4.5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h4M15.5 7h4a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-4"/>',
+  dropLeft: '<path d="M10 3v18"/><path d="M13.5 7h6a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-6"/><path d="M6.5 7h-1M3.5 9.5v1M3.5 13.5v1M6.5 17h-1"/>',
+  dropRight: '<path d="M14 3v18"/><path d="M10.5 7h-6a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h6"/><path d="M17.5 7h1M20.5 9.5v1M20.5 13.5v1M17.5 17h1"/>',
+  magnet: '<path d="M5 4h4.5v8a2.5 2.5 0 0 0 5 0V4H19v8a7 7 0 0 1-14 0z"/><path d="M5 8h4.5M14.5 8H19"/>',
+  fit: '<path d="M4 5v14M20 5v14M8 12h8M10.5 9.5L8 12l2.5 2.5M13.5 9.5L16 12l-2.5 2.5"/>',
+  silence: '<path d="M3 12h2M7 8v8M10.5 5v14M14 11.5v1M17 11.5v1M20 11.5v1"/>',
+  words: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 10h6M16 10h1M7 14h2M12 14h5"/>',
+  media: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M10.5 8v5l4-2.5zM7 20.5h10"/>',
+  full: '<path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4"/>',
+  share: '<path d="M12 15V4M8 8l4-4 4 4M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/>',
   play: '<path d="M7 5v14l11-7z" fill="currentColor" stroke="none"/>',
   pause: '<path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" fill="currentColor" stroke="none"/>',
   back: '<path d="M11 7l-5 5 5 5M18 7l-5 5 5 5"/>',
@@ -109,7 +123,7 @@ export function ask({ title, body, buttons }) {
     const dlg = h('dialog.dlg',
       h('h2', title),
       body ? h('div.dlg-body', body) : null,
-      h('div.dlg-actions', buttons.map((b) => h(`button.${b.kind || 'secondary'}`, { autofocus: b.kind === 'primary', onclick: () => { dlg.close(); resolve(b.value); } }, b.label))));
+      h('div.dlg-actions', buttons.map((b) => h(`button.btn${b.kind ? `.${b.kind === 'danger-fill' ? 'danger' : b.kind}` : ''}`, { type: 'button', autofocus: b.kind === 'primary', onclick: () => { dlg.close(); resolve(b.value); } }, b.label))));
     dlg.addEventListener('cancel', () => resolve(null));
     dlg.addEventListener('close', () => dlg.remove());
     document.body.append(dlg);

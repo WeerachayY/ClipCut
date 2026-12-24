@@ -1,11 +1,12 @@
 // "Pick and arrange pieces": the pieces made by the cut points become clips that can be chosen,
 // named, reordered, and exported one file each or joined into one.
-// State (kept with the job): { mode: 'cut'|'clips', output: 'separate'|'joined', order: [pieceKey], off: {key:true}, names: {key:name} }
-export const emptyArrange = () => ({ mode: 'cut', output: 'separate', order: [], off: {}, names: {} });
+// State (kept with the job): { mode: 'cut'|'clips', output: 'separate'|'joined', order: [pieceKey], off: {key:true}, names: {key:name}, v }
+// Since 0.9 (v: 2) `order` is the order on the timeline, and mode 'clips' only means "export every clip as its own file".
+export const emptyArrange = () => ({ mode: 'cut', output: 'separate', order: [], off: {}, names: {}, v: 2 });
 
 /**
  * Clips in their output order, reconciled with the current pieces: pieces that no longer exist drop out,
- * new ones slot in after their neighbour on the timeline. A piece thrown away in the review step starts unticked.
+ * new ones slot in after their neighbour on the timeline. A piece that was cut out starts unticked.
  * @param {object} arrange
  * @param {{key:string,start:number,end:number,status:string}[]} pieces  from cuts.piecesOf (timeline order)
  */

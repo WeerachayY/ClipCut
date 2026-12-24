@@ -1,6 +1,6 @@
 // The one place where features are switched on. To add a feature, import its module and
 // register it here. Order matters only for display order in the UI.
-import { registerTranscriptParser, registerDetector, registerExportProfile, registerMediaLayer, registerTrack, registerExportExtra } from '../core/registry.js';
+import { registerTranscriptParser, registerDetector, registerExportProfile, registerMediaLayer, registerExportExtra } from '../core/registry.js';
 
 import saraDocx from './transcript/sara-docx.js';
 import vtt from './transcript/vtt.js';
@@ -22,9 +22,6 @@ import srt from './extras/srt.js';
 
 import waveformLayer from './layers/waveform.js';
 
-import filmstripTrack from './tracks/filmstrip.js';
-import waveformTrack from './tracks/waveform.js';
-
 registerTranscriptParser(saraDocx);
 registerTranscriptParser(vtt);
 registerTranscriptParser(bracketText);
@@ -44,6 +41,3 @@ registerExportExtra(report);
 registerExportExtra(srt);
 
 registerMediaLayer(waveformLayer);
-
-registerTrack(filmstripTrack);
-registerTrack(waveformTrack);

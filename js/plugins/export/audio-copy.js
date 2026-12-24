@@ -7,8 +7,8 @@ const t = (x) => x.toFixed(3);
 export default {
   id: 'audio-copy',
   media: 'audio',
-  label: 'ไม่เข้ารหัสใหม่ (แนะนำ)',
-  description: 'เร็วมาก เสียงเหมือนต้นฉบับทุกประการ จุดตัดลงที่ขอบเฟรมเสียง คลาดได้ไม่เกิน 0.026 วินาที (wav ตรงเป๊ะ)',
+  label: 'ไม่เข้ารหัสใหม่',
+  description: 'เร็วที่สุด เสียงเหมือนต้นฉบับ จุดตัดคลาดไม่เกิน 0.03 วินาที',
   speed: 'fast',
   snapToKeyframes: false,
   outputExtension: (timeline) => timeline.ext || 'mp3',

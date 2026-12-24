@@ -1,4 +1,4 @@
-// Live preview of the program (core/program.js) for step "แต่ง". The recordings play in hidden <video>
+// Live preview of the program (core/program.js) for the editor. The recordings play in hidden <video>
 // elements at each piece's speed (the video element is the clock, so sound and picture stay together);
 // every frame is drawn on a canvas by render/draw.js, the same code the export uses, so what is seen here
 // is what will be exported. Music and overlay videos play alongside and follow the clock; music is ducked
@@ -42,6 +42,8 @@ export class ProgramPlayer extends EventTarget {
     this.speechAt = -1e9;
     this.raf = 0;
     this.lastTick = 0;
+    this.speed = 1;      // how fast to watch (1×, 2×…), on top of every clip's own speed
+    this.peeking = null; // recording element showing a picture outside the program (while an edge is dragged)
 
     this.mains = urls.map((url) => {
       const v = document.createElement('video');
@@ -149,7 +151,7 @@ export class ProgramPlayer extends EventTarget {
   }
 
   #rate(el, seg, inPiece) {
-    const r = clamp(seg.map.speed(inPiece), RATE_MIN, RATE_MAX);
+    const r = clamp(seg.map.speed(inPiece) * this.speed, RATE_MIN, RATE_MAX);
     if (Math.abs(el.playbackRate - r) > 0.005) el.playbackRate = r;
     const keep = !seg.map.pitch;
     if (el.preservesPitch !== keep) el.preservesPitch = keep;
@@ -158,7 +160,24 @@ export class ProgramPlayer extends EventTarget {
 
   get main() { return this.cur ? this.mains[this.segs[this.cur.k].fileIndex] : null; }
 
+  /** Watch faster or slower; the result itself does not change. */
+  setSpeed(r) {
+    this.speed = r;
+    if (this.playing) this.seek(this.T);
+  }
+
+  /** Show one moment of a recording without moving the playhead (until the next seek). */
+  peek(fileIndex, local) {
+    if (this.playing) this.pause();
+    const el = this.mains[fileIndex];
+    if (!el) return;
+    this.peeking = el;
+    if (!el.seeking) el.currentTime = local; else el.addEventListener('seeked', () => { if (this.peeking === el && Math.abs(el.currentTime - this.peekAt) > 0.02) el.currentTime = this.peekAt; }, { once: true });
+    this.peekAt = local;
+  }
+
   seek(T) {
+    this.peeking = null;
     this.T = clamp(T, 0, this.program.duration);
     this.speechAt = -1e9;
     this.#enter(this.T);
@@ -247,7 +266,8 @@ export class ProgramPlayer extends EventTarget {
       if (!on) { if (!el.paused) el.pause(); continue; }
       const t = T - c.start;
       const want = (c.offset || 0) + t;
-      const tol = playing && !hard ? 0.3 : 0.03;
+      if (el.playbackRate !== this.speed) el.playbackRate = this.speed;
+      const tol = playing && !hard ? 0.3 * Math.max(1, this.speed) : 0.03;
       if (Math.abs(el.currentTime - want) > tol && el.readyState >= 1) el.currentTime = want;
       if (playing && el.paused) el.play().catch(() => {});
       if (!playing && !el.paused) el.pause();
@@ -286,7 +306,7 @@ export class ProgramPlayer extends EventTarget {
     const H = canvas.height;
     if (!W || !H) return;
     const T = this.T;
-    const el = this.main;
+    const el = this.peeking || this.main;
     const main = !this.audioOnly && el && el.readyState >= 2 ? el : null;
     const clips = this.audioOnly ? [] : drawOrder(this.compose, activeAt(this.compose, T));
     const media = (c) => {

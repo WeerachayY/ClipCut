@@ -1,7 +1,7 @@
 # เพิ่มฟีเจอร์ให้ ClipCut
 
 แอปแบ่งเป็น **แกน** (`js/core`, ไม่ค่อยต้องแก้) กับ **ปลั๊กอิน** (`js/plugins`, ที่ที่ฟีเจอร์ใหม่ส่วนใหญ่อยู่)
-ปลั๊กอินมี 6 ชนิด แต่ละชนิดเป็น object ธรรมดาหนึ่งตัว เพิ่มได้ด้วยขั้นตอนเดียวกัน:
+ปลั๊กอินมี 5 ชนิด แต่ละชนิดเป็น object ธรรมดาหนึ่งตัว เพิ่มได้ด้วยขั้นตอนเดียวกัน:
 
 | ชนิด | โฟลเดอร์ | ใช้ทำ | ตัวอย่างที่มีแล้ว |
 |---|---|---|---|
@@ -9,7 +9,6 @@
 | ไฟล์ที่ได้เพิ่ม | `extras/` | ไฟล์ข้าง ๆ วิดีโอที่ส่งออก | สรุปการตัด .txt, คำบรรยาย .srt |
 | ตัวหาจุดตัด | `detectors/` | เสนอช่วงที่ควรตัด | ช่องว่างใน transcript, คำบอกเบรก, เสียงเงียบ |
 | ข้อมูลจากสื่อ | `layers/` | วัดค่าจากวิดีโอครั้งเดียว เก็บไว้กับงาน | คลื่นเสียง |
-| แทร็กบน timeline | `tracks/` | วาดหนึ่งแถวบน timeline | ภาพย่อ, คลื่นเสียง |
 | ตัวอ่าน transcript | `transcript/` | อ่านไฟล์ถอดความ | Word, .vtt/.srt, .txt |
 
 ขั้นตอนเพิ่มปลั๊กอิน:
@@ -19,6 +18,7 @@
 3. รัน `node --test tests/*.test.mjs` และเพิ่ม test ถ้าเป็นตรรกะที่ซับซ้อน
 
 หน้าจอสร้างตัวเลือกให้เองจากข้อมูลในปลั๊กอิน (`settings` ของตัวหาจุดตัด, `options` ของวิธีส่งออก) ไม่ต้องแก้ UI
+ถ้าฟีเจอร์ใหม่ต้องมีปุ่มหรือแผงของตัวเอง ดูหัวข้อ 5 “หน้าตัดต่อ”
 
 ---
 
@@ -48,20 +48,20 @@
 `perSegment: { segmentArgs({ inputPath, segment, outPath, options }), joinArgs({ listPath, outPath, options }) }`
 (ดู `js/plugins/export/audio-copy.js`)
 
-แผนส่งออกมาจาก `buildPlan` (โหมดตัดช่วงทิ้ง) หรือ `buildClipPlan` (โหมดเลือกและเรียงชิ้น) ใน `js/core/plan.js`
-ทั้งสองคืนรูปเดียวกัน วิธีส่งออกและไฟล์ที่ได้เพิ่มจึงใช้ได้กับทั้งสองโหมดโดยไม่ต้องรู้ว่าเป็นโหมดไหน
+แผนส่งออกมาจาก `app.build({ snap, separate })` ซึ่งเลือกใช้ `buildPlan` (ลำดับเดิม) หรือ `buildClipPlan` (สลับลำดับแล้ว
+หรือแยกคลิปละไฟล์) ใน `js/core/plan.js` ทั้งสองคืนรูปเดียวกัน วิธีส่งออกและไฟล์ที่ได้เพิ่มจึงไม่ต้องรู้ว่าเป็นแบบไหน
 
-**สิ่งที่แต่งไว้ในขั้น “แต่ง”** บอกวิธีส่งออกด้วย 3 ฟิลด์:
+**สิ่งที่ใส่เพิ่มบน timeline** (ข้อความ ภาพ เพลง ความเร็ว) วิธีส่งออกบอกว่ารองรับด้วย 3 ฟิลด์:
 
 ```js
-  handles: ['audio', 'speed', 'visual'], // ทำอะไรที่แต่งไว้ได้บ้าง: เพลง/ระดับเสียง, ความเร็ว, ข้อความ/ภาพซ้อน
+  handles: ['audio', 'speed', 'visual'], // รองรับอะไรบ้าง: เพลง/ระดับเสียง, ความเร็ว, ข้อความ/ภาพซ้อน
                                          // ไม่ใส่ = ไม่ได้สักอย่าง → ปุ่มถูกปิดพร้อมเหตุผลเมื่องานมีสิ่งนั้น
-  render: 'gpu' | 'audio',               // เมื่อมีสิ่งที่แต่ง: เรนเดอร์ด้วย js/render/export-program.js ทางไหน
+  render: 'gpu' | 'audio',               // เมื่อมีสิ่งเหล่านั้น: เรนเดอร์ด้วย js/render/export-program.js ทางไหน
                                          // ไม่ใส่ (แต่ handles มี 'audio') = copy-mix: คัดลอกภาพเดิม ผสมเสียงใหม่
-  renderOnly: true,                      // ผ่าน export-program.js เสมอ แม้ไม่ได้แต่งอะไร (buildArgs จึงไม่ถูกเรียก)
+  renderOnly: true,                      // ผ่าน export-program.js เสมอ แม้ไม่ได้ใส่อะไรเพิ่ม (buildArgs จึงไม่ถูกเรียก)
 ```
 
-แอปเลือกวิธีส่งออกที่ทำได้ให้เองถ้าวิธีที่ผู้ใช้เลือกไว้ทำไม่ได้ (`current()` ใน `js/ui/screen-export.js`)
+แอปเลือกวิธีส่งออกที่ทำได้ให้เองถ้าวิธีที่ผู้ใช้เลือกไว้ทำไม่ได้ (`currentExport()` ใน `js/ui/export-dialog.js`)
 
 ### ตัวอย่าง: ปรับเสียงให้ดังเท่ากันทั้งไฟล์ (ภาพไม่ encode ใหม่ จึงยังเร็ว)
 
@@ -207,7 +207,7 @@ export default {
 
 ## 2.1 ข้อมูลจากสื่อ (media layer)
 
-ค่าที่วัดจากวิดีโอครั้งเดียวแล้วเก็บไว้กับงาน (ไม่ต้องวัดใหม่ตอนเปิดงานอีกครั้ง) ใช้วาดแทร็กหรือให้ตัวหาจุดตัดใช้ต่อ
+ค่าที่วัดจากวิดีโอครั้งเดียวแล้วเก็บไว้กับงาน (ไม่ต้องวัดใหม่ตอนเปิดงานอีกครั้ง) ใช้วาดบน timeline หรือให้ส่วนอื่นใช้ต่อ (เช่น ตัดเงียบ)
 คำนวณใน ffmpeg รอบเดียวกับตัวหาจุดตัดที่ใช้เสียง
 
 ```js
@@ -221,37 +221,6 @@ export default {
 ```
 
 ข้อมูลอยู่ใน `store.layers[id]` (ใช้ `app.validLayers()` เพื่อเอาเฉพาะที่ตรงกับวิดีโอชุดปัจจุบัน)
-
-## 2.2 แทร็กบน timeline (track)
-
-หนึ่งแถวบน timeline วาดบน canvas เฉพาะช่วงที่มองเห็น จึงซูมลึกแค่ไหนก็เร็วเท่าเดิม ผู้ใช้ซ่อน/แสดงได้จากปุ่มบน timeline
-
-```js
-{
-  id, label, order: 30, height: 32, enabledByDefault: true,
-  needs: 'video',               // ไม่บังคับ: แสดงเฉพาะงานวิดีโอ ('audio' = เฉพาะงานเสียง)
-  layer: 'waveform',            // ไม่บังคับ: ข้อมูลจาก media layer ไหน
-  draw(view) { ... },
-}
-```
-
-`view` มี `g` (CanvasRenderingContext2D), `width`, `height`, `t0`/`t1` (ช่วงเวลาที่มองเห็น), `pxPerSec`,
-`x(t)` (เวลา → พิกเซล), `duration`, `timeline`, `layer`, `progress` (0–1 ขณะคำนวณ layer), `frames` (ภาพนิ่งจากวิดีโอ),
-`analysis` (ผลของตัวหาจุดตัดที่ใช้เสียง/ภาพ), `colors` (จากตัวแปร CSS), `redraw()`
-
-### ตัวอย่าง: แทร็กแสดงช่วงเงียบที่วัดได้
-
-```js
-// js/plugins/tracks/silence.js — ใช้ผลของตัวหาจุดตัด 'silence' ที่มีอยู่แล้ว
-export default {
-  id: 'silence-track', label: 'เงียบ', order: 30, height: 14, enabledByDefault: false,
-  draw(view) {
-    const ranges = view.analysis.silence || [];
-    view.g.fillStyle = view.colors.muted;
-    for (const r of ranges) if (r.end > view.t0 && r.start < view.t1) view.g.fillRect(view.x(r.start), 3, (r.end - r.start) * view.pxPerSec, 8);
-  },
-};
-```
 
 ---
 
@@ -271,7 +240,7 @@ export default {
 
 ---
 
-## 4. ขั้น “แต่ง”: program, composition และการเรนเดอร์
+## 4. program, composition และการเรนเดอร์
 
 ```
 plan (core/plan.js)  →  program (core/program.js)  →  เสียง: core/audiograph.js (ffmpeg)
@@ -282,16 +251,18 @@ compose (core/compose.js): แทร็กและคลิปบนเวล�
 
 - **program** คือแผนส่งออกบนนาฬิกาของผลลัพธ์ `buildProgram(plan, { pieces, speed })` แต่ละ segment มี `map`
   (จาก `speedMap` ใน `core/speed.js`) แปลงเวลาไป-กลับระหว่างต้นฉบับกับผลลัพธ์ `locate(program, T)` บอกว่าเวลา T
-  ของผลลัพธ์มาจากไฟล์ไหน วินาทีที่เท่าไร `toProgram(program, g)` ทำกลับกัน ใช้ใน `app.program()`
+  ของผลลัพธ์มาจากไฟล์ไหน วินาทีที่เท่าไร `toProgram(program, g)` ทำกลับกัน ในหน้าตัดต่อใช้ `ed.program()`
 - **compose** = `{ tracks, clips, speed, mainVolume }` ฟังก์ชันแก้ไขทั้งหมดเป็นฟังก์ชันล้วน (คืน object ใหม่)
-  เช่น `addClip`, `moveClip`, `trimClip`, `splitClip`, `updateClip`, `setSpeed` UI เรียก `app.commitCompose(next)`
-  ซึ่งทำ undo ให้ (ส่ง `{ live: true }` ระหว่างลาก แล้ว `app.endComposeDrag()` ตอนปล่อย = ย้อนกลับได้ในครั้งเดียว)
+  เช่น `addClip`, `moveClip`, `trimClip`, `splitClip`, `updateClip`, `setSpeed` UI เรียก `app.commitWork({ compose })`
+  ซึ่งทำ undo ให้ (ส่ง `{ live: true }` ระหว่างลาก แล้ว `app.endDrag()` ตอนปล่อย = ย้อนกลับได้ในครั้งเดียว)
+- **วิดีโอหลัก** แก้ผ่าน `js/core/maintrack.js` เท่านั้น ฟังก์ชันรับและคืน “work” `{ edit, arrange, compose }`
+  `settleMain()` พาความเร็ว ชื่อ ข้อความ เพลง และตำแหน่งเล่นไปกับเนื้อหาเดิมหลังตัดหรือสลับ
 - **ภาพหนึ่งเฟรม** วาดโดย `drawFrame()` ใน `js/render/draw.js` ทั้งภาพตัวอย่าง (`js/ui/program-player.js`)
   และตอนส่งออก (`js/render/gpu.js`) สิ่งที่เห็นจึงตรงกับไฟล์ที่ได้
 
 ### ตัวอย่าง: แบบข้อความใหม่
 
-เพิ่ม object ใน `TEXT_PRESETS` (`js/core/compose.js`) ปุ่มในเมนูและแผงขวาสร้างให้เอง
+เพิ่ม object ใน `TEXT_PRESETS` (`js/core/compose.js`) ปุ่มในแผง “ข้อความ” สร้างให้เอง
 
 ```js
 { id: 'quote', label: 'คำพูดเด่น', text: '“…”', duration: 4,
@@ -315,7 +286,45 @@ compose (core/compose.js): แทร็กและคลิปบนเวล�
 1. ใส่ชนิดใน `LANE` (`core/compose.js`) ว่าอยู่แทร็กภาพ (`overlay`) หรือเสียง (`audio`)
 2. วาดใน `drawFrame()` (`render/draw.js`) — export ใช้ฟังก์ชันเดียวกัน จึงได้ทั้งตัวอย่างและไฟล์ผลลัพธ์
 3. ถ้ามีเสียง เพิ่มใน `partAudioArgs()` (`core/audiograph.js`)
-4. แผงปรับค่าใน `renderSide()` ของ `js/ui/screen-compose.js` และสีบน timeline ใน `KIND_COLOR` (`js/ui/compose-timeline.js`)
+4. แผงค่าใน `inspect()` (`js/ui/editor-inspector.js`) ไอคอนใน `KIND_ICON` และสีใน `#colors()` (`js/ui/editor-timeline.js`)
+
+---
+
+## 5. หน้าตัดต่อ
+
+`js/ui/editor.js` ประกอบหน้าจอและส่ง object `ed` ให้ทุกแผง ทุกอย่างในหน้านี้ใช้ **เวลาของผลลัพธ์** (สิ่งที่เห็นบน timeline)
+
+| ใน `ed` | ใช้ทำ |
+|---|---|
+| `ed.main((work) => patch)` | แก้วิดีโอหลัก (แบ่ง ตัด สลับ) ข้อความและเพลงเลื่อนตามให้ + undo |
+| `ed.change((compose) => next, { live })` | แก้ข้อความ ภาพ เสียง ความเร็ว + undo, จบการลากด้วย `ed.endDrag()` |
+| `ed.compose()`, `ed.clips()`, `ed.gaps()`, `ed.program()` | สิ่งที่ใส่เพิ่ม, คลิปหลัก, ช่วงที่ตัดออก, program |
+| `ed.player.T`, `ed.source()`, `ed.seek(T)`, `ed.play(T)` | ตำแหน่งเล่นบนผลลัพธ์ / บนต้นฉบับ, ไปที่, เล่นจาก |
+| `ed.select({ type, id หรือ key })`, `ed.selection()` | สิ่งที่เลือก: `clip` (ใส่เพิ่ม), `piece` (คลิปหลัก), `gap` (จุดที่ตัดออก) |
+| `ed.bands(list)` | ระบายช่วงบน timeline เช่น ช่วงที่กำลังจะตัด (เวลาของต้นฉบับ) |
+
+### เพิ่มแผงในเมนูซ้าย
+
+เพิ่ม object หนึ่งตัวใน `PANELS` (`js/ui/editor-panels.js`)
+
+```js
+const notes = {
+  id: 'notes', label: 'โน้ต', icon: 'pencil', // ชื่อไอคอนใน js/ui/dom.js
+  video: true,                                 // ไม่บังคับ: แสดงเฉพาะงานวิดีโอ
+  mount(body, ed) {
+    body.append(h('header.panel-head', h('h2', 'โน้ต')), h('button.btn', { onclick: () => ed.addText('plain') }, 'ใส่ข้อความ'));
+    return {
+      update() {},     // งานเปลี่ยน (ไม่บังคับ)
+      time(T) {},      // ตำแหน่งเล่นเปลี่ยน (ไม่บังคับ)
+      remove() {},     // กด Delete ขณะแผงเปิดอยู่: คืน true ถ้าจัดการแล้ว (ไม่บังคับ)
+      dispose() {},    // ปิดแผง (ไม่บังคับ)
+    };
+  },
+};
+```
+
+ช่องกรอกที่ใช้ร่วมกัน (`section`, `fold`, `segmented`, `slider`, `choice`, `tick`, `colour`) อยู่ใน `js/ui/controls.js`
+ของที่ใช้ไม่บ่อยให้ใส่ใน `fold('…', 'เพิ่มเติม', …)` เพื่อให้หน้าจอยังดูโล่ง
 
 ---
 
@@ -323,9 +332,10 @@ compose (core/compose.js): แทร็กและคลิปบนเวล�
 
 | อยากได้ | แก้ที่ |
 |---|---|
-| คำบอกเบรกเพิ่ม | ค่าเริ่มต้นใน `js/plugins/detectors/keywords.js` (ผู้ใช้ก็แก้เองได้ในหน้า “ตรวจไฟล์”) |
+| คำบอกเบรกเพิ่ม | ค่าเริ่มต้นใน `js/plugins/detectors/keywords.js` (ผู้ใช้แก้เองได้ใน ตัดเงียบ → ตั้งค่าการหา) |
 | ชื่อไฟล์ผลลัพธ์ | `partFileName` ใน `js/media/export.js` |
-| ระยะฟังรอยต่อ / ปุ่มลัด | `js/ui/screen-review.js` (หน้าแต่ง: `js/ui/screen-compose.js`) |
+| ปุ่มลัด | `onKey()` และ `SHORTCUTS` ใน `js/ui/editor.js` |
+| ลำดับและหน้าตาของแถบเครื่องมือ | `toolbar` ใน `js/ui/editor.js` |
 | ระดับการลดเสียงเพลง | `DUCK` ใน `js/core/compose.js` (export ใช้ `ratio`, ภาพตัวอย่างใช้ `gain`) |
 | ฟอนต์ของข้อความ | `FONTS` ใน `js/core/compose.js` + `@font-face` ใน `css/app.css` + ไฟล์ใน `vendor/fonts/` |
 | สี/ฟอนต์ | ตัวแปรบนสุดของ `css/app.css` |

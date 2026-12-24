@@ -16,15 +16,11 @@
 //     or perSegment: { segmentArgs({inputPath, segment, outPath, options}), joinArgs({listPath, outPath, options}) }
 //       (each segment is cut on its own, then the pieces are joined) }
 //
-// Media layer (data measured from the recordings once, kept with the job, drawn by tracks or used by detectors)
+// Media layer (data measured from the recordings once, kept with the job, drawn on the timeline or used by detectors)
 //   { id, label, version, needs: 'audio',
 //     ffmpegOutput(outPath) -> string[]            output args added to the shared per-file ffmpeg pass
 //     collect({bytes, file}) -> perFileData        bytes = what ffmpeg wrote to outPath, file = {start,duration}
 //     combine(perFile:[{data,file}], duration) -> layerData }   (global time)
-//
-// Timeline track (one lane of the editing strip, drawn on a canvas of the visible stretch only)
-//   { id, label, order, height, enabledByDefault?, layer?: 'mediaLayerId',
-//     draw(view) }   view = {g, width, height, t0, t1, pxPerSec, x(t), duration, timeline, layer, progress, frames, analysis, colors, redraw()}
 //
 // Export extra (a side file written next to each export, e.g. captions or a report)
 //   { id, label, description, defaultOn, available?(ctx) -> boolean,
@@ -37,7 +33,6 @@ const registries = {
   detectors: new Map(),
   exportProfiles: new Map(),
   mediaLayers: new Map(),
-  tracks: new Map(),
   exportExtras: new Map(),
 };
 
@@ -53,7 +48,6 @@ export const registerTranscriptParser = (p) => add('transcriptParsers', p, ['id'
 export const registerDetector = (p) => add('detectors', p, ['id', 'label', 'needs', 'detect']);
 export const registerExportProfile = (p) => add('exportProfiles', p, ['id', 'label', p.perSegment ? 'perSegment' : 'buildArgs']);
 export const registerMediaLayer = (p) => add('mediaLayers', p, ['id', 'label', 'version', 'needs', 'ffmpegOutput', 'collect', 'combine']);
-export const registerTrack = (p) => add('tracks', p, ['id', 'label', 'height', 'draw']);
 export const registerExportExtra = (p) => add('exportExtras', p, ['id', 'label', 'build']);
 
 export const transcriptParsers = () => [...registries.transcriptParsers.values()];
@@ -62,7 +56,6 @@ export const exportProfiles = () => [...registries.exportProfiles.values()];
 export const getExportProfile = (id) => registries.exportProfiles.get(id);
 export const getDetector = (id) => registries.detectors.get(id);
 export const mediaLayers = () => [...registries.mediaLayers.values()];
-export const tracks = () => [...registries.tracks.values()].sort((a, b) => (a.order ?? 50) - (b.order ?? 50));
 export const exportExtras = () => [...registries.exportExtras.values()];
 
 /** Pick a parser for a file name (and optionally its text, for formats that share an extension). */

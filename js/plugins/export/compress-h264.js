@@ -5,8 +5,8 @@
 // each kept segment is opened with an accurate input seek and the pieces are joined with the concat filter.
 export default {
   id: 'compress-h264',
-  label: 'บีบอัดไฟล์ให้เล็กลง (H.264)',
-  description: 'คล้าย HandBrake ไฟล์เล็กลงมากและตัดตรงจุดเป๊ะ แต่ใช้เวลานานพอ ๆ กับความยาววิดีโอหรือมากกว่า',
+  label: 'ไฟล์เล็ก',
+  description: 'บีบอัดด้วย CPU ใช้เวลาพอ ๆ กับความยาววิดีโอหรือนานกว่า',
   speed: 'slow',
   experimental: true,
   snapToKeyframes: false,

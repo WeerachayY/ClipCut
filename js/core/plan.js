@@ -132,7 +132,8 @@ export function segmentsOf(timeline, ranges) {
 /**
  * Plan for "pick and arrange pieces": the chosen clips in the chosen order, either each as its own
  * file or joined into one. Same shape as buildPlan's result, so export and side files work unchanged.
- * @param {{start:number,end:number,name?:string,key?:string}[]} clips  in output order
+ * @param {{start:number,end:number,name?:string,key?:string,split?:boolean,splitLabel?:string}[]} clips  in output order
+ *   split = a new output file starts here (joined mode)
  * @param {{snap?:boolean, joined?:boolean, minPart?:number}} opts
  */
 export function buildClipPlan(timeline, clips, { snap = true, joined = false, minPart = 0.1 } = {}) {
@@ -146,8 +147,8 @@ export function buildClipPlan(timeline, clips, { snap = true, joined = false, mi
   const runs = [];
   for (const c of usable) {
     const last = runs[runs.length - 1];
-    if (joined && last && Math.abs(last.end - c.start) < 0.002) last.end = c.end;
-    else runs.push({ start: c.start, end: c.end, name: c.name || '', key: c.key });
+    if (joined && last && !c.split && Math.abs(last.end - c.start) < 0.002) last.end = c.end;
+    else runs.push({ start: c.start, end: c.end, name: c.name || '', key: c.key, split: !!c.split, splitLabel: c.splitLabel || '' });
   }
   const ranges = [];
   for (const r of runs) {
@@ -164,7 +165,11 @@ export function buildClipPlan(timeline, clips, { snap = true, joined = false, mi
       duration: segments.reduce((a, s) => a + s.duration, 0),
     };
   };
-  const parts = !ranges.length ? [] : joined ? [mk(0, '', ranges)] : ranges.map((r, i) => mk(i, r.name, [r]));
+  const files = []; // joined: ranges per output file
+  if (joined) for (const r of ranges) { if (!files.length || r.split) files.push([r]); else files[files.length - 1].push(r); }
+  const parts = joined
+    ? files.map((rs, i) => mk(i, files.length > 1 ? rs[0].splitLabel || (i ? '' : 'เริ่มต้น') : '', rs))
+    : ranges.map((r, i) => mk(i, r.name, [r]));
 
   const keep = mergeRanges(ranges);
   const removed = [];

@@ -2,8 +2,8 @@
 export default {
   handles: ['audio'], // music and volume: the picture is still copied, only the sound is mixed again
   id: 'copy',
-  label: 'ไม่บีบอัด (แนะนำ)',
-  description: 'เร็วมาก คุณภาพและขนาดต่อนาทีเท่าต้นฉบับ จุดตัดถูกปรับให้ตรง keyframe',
+  label: 'ไม่บีบอัด',
+  description: 'เร็วที่สุด คุณภาพเท่าต้นฉบับ จุดตัดคลาดได้ 1–2 วินาที',
   speed: 'fast',
   snapToKeyframes: true,
   outputExtension: 'mp4',

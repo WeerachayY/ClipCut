@@ -7,8 +7,8 @@ export default {
   render: 'gpu',
   renderOnly: true, // always through render/export-program.js, even with nothing composed
   handles: ['audio', 'speed', 'visual'],
-  label: 'เรนเดอร์ด้วยการ์ดจอ (H.264)',
-  description: 'ใส่ข้อความ ภาพซ้อน เพลง และความเร็วที่แต่งไว้ เร็วกว่าการบีบอัดใน browser หลายเท่าเมื่อเครื่องมีการ์ดจอ ตัดตรงจุดเป๊ะ',
+  label: 'ตัดเป๊ะ',
+  description: 'ตรงเฟรม ใส่ข้อความ เพลง ความเร็วได้ ใช้การ์ดจอถ้ามี',
   speed: 'slow',
   snapToKeyframes: false,
   outputExtension: 'mp4',

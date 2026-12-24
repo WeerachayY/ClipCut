@@ -12,11 +12,14 @@ export const fontString = (style, px) => `${style.weight || 600} ${px}px "${styl
 /** Make sure the fonts used by these clips are ready (canvas draws with a fallback font otherwise). */
 export async function ensureFonts(clips) {
   if (typeof document === 'undefined' || !document.fonts) return;
-  const want = new Set(clips.filter((c) => c.kind === 'text').map((c) => fontString(c.style || {}, 40)));
-  await Promise.all([...want].map((f) => document.fonts.load(f, 'กขค ABC').catch(() => null)));
+  const want = [...new Set(clips.filter((c) => c.kind === 'text').map((c) => fontString(c.style || {}, 40)))];
+  const late = want.some((f) => !document.fonts.check(f, 'กขค ABC'));
+  await Promise.all(want.map((f) => document.fonts.load(f, 'กขค ABC').catch(() => null)));
+  if (late) cache.clear(); // measured with the fallback font so far
 }
 
 const cache = new Map();
+if (typeof document !== 'undefined') document.fonts?.addEventListener?.('loadingdone', () => cache.clear());
 /** Line breaks for a text clip at this size (Thai breaks between words, not inside them). */
 function layout(g, clip, W, H) {
   const st = clip.style || {};
