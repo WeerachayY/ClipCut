@@ -12,4 +12,4 @@
 `core/ffmpeg-core.wasm` เป็นงาน GPL ซอร์สโค้ดอยู่ที่ https://github.com/ffmpegwasm/ffmpeg.wasm (tag `v0.12.10`) และ https://ffmpeg.org
 ถ้าเผยแพร่ repo นี้ต่อสาธารณะ ให้คงลิงก์ซอร์สไว้ตามเงื่อนไข GPL
 
-อัปเดตเวอร์ชันด้วย `scripts/update-vendor.sh` แล้วเปลี่ยน `VERSION` ใน `sw.js` เพื่อให้เครื่องผู้ใช้โหลดไฟล์ใหม่
+อัปเดตเวอร์ชันด้วย `scripts/update-vendor.sh` แล้วเพิ่มเลขท้าย `VENDOR` ใน `sw.js` เพื่อให้เครื่องผู้ใช้โหลดไฟล์ใหม่

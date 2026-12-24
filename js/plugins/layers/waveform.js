@@ -27,7 +27,7 @@ export function toBytes(levels) {
 export default {
   id: 'waveform',
   label: 'คลื่นเสียง',
-  version: 3,
+  version: 4,
   needs: 'audio',
   rate: RATE,
   isSilent,

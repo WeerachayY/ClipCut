@@ -5,7 +5,10 @@
 // files of two releases breaks in odd ways (buttons that do nothing, missing styles).
 // Vendored libraries (ffmpeg core): cache-first, a given path never changes.
 // VERSION must match js/version.js (checked by tests).
-const VERSION = 'clipcut-0.9.1';
+const VERSION = 'clipcut-0.9.2';
+// Libraries keep their own cache from release to release, so an update does not download 32 MB again.
+// Raise the number when a file in vendor/ changes under the same name.
+const VENDOR = 'clipcut-vendor-1';
 const SHELL = ['./', './index.html', './css/app.css', './js/main.js', './manifest.webmanifest', './icons/favicon.svg', './icons/icon.svg', './icons/icon-192.png'];
 
 // Releases up to 0.4.0 served app code stale-while-revalidate, so the first visit after an update could mix
@@ -29,7 +32,17 @@ self.addEventListener('install', (e) => {
 
 self.addEventListener('activate', (e) => {
   const work = (async () => {
-    const old = (await caches.keys()).filter((k) => k.startsWith('clipcut-') && k !== VERSION);
+    const old = (await caches.keys()).filter((k) => k.startsWith('clipcut-') && k !== VERSION && k !== VENDOR);
+    // releases up to 0.9.1 kept the libraries with the app code: take them along
+    const vendor = await caches.open(VENDOR);
+    for (const k of old.filter((x) => !x.startsWith('clipcut-vendor-'))) {
+      const c = await caches.open(k);
+      for (const req of await c.keys()) {
+        if (!new URL(req.url).pathname.includes('/vendor/') || await vendor.match(req)) continue;
+        const res = await c.match(req);
+        if (res) await vendor.put(req, res);
+      }
+    }
     await Promise.all(old.map((k) => caches.delete(k)));
     await self.clients.claim();
     return old.some((k) => LEGACY.has(k));
@@ -51,7 +64,7 @@ self.addEventListener('fetch', (e) => {
   if (req.headers.has('range')) return; // media range requests: let the browser handle them
 
   if (url.pathname.includes('/vendor/')) {
-    e.respondWith(caches.open(VERSION).then(async (c) => {
+    e.respondWith(caches.open(VENDOR).then(async (c) => {
       const hit = await c.match(req);
       if (hit) return hit;
       const res = await fetch(req);

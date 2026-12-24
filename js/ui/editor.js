@@ -211,6 +211,7 @@ export function mount(root, app) {
     { label: 'ไปขอบเสียงก่อนหน้า', icon: 'edgeL', kbd: '1', run: () => soundEdge(-1) },
     { label: 'ไปขอบเสียงถัดไป', icon: 'edgeR', kbd: '2', run: () => soundEdge(1) },
     null,
+    { label: 'ฟังเสียงในไฟล์ใหม่', icon: 'ear', run: () => app.remeasure() },
     { label: 'ปุ่มลัดทั้งหมด', icon: 'keyboard', kbd: '?', run: showKeys },
   ], { tip: 'เพิ่มเติม', up: true });
   const toolbar = h('div.toolbar',
@@ -606,8 +607,8 @@ export function mount(root, app) {
   /** In place of the waveform while there is none. */
   function soundNote() {
     const p = store.get().measuring;
-    if (p) return `กำลังฟังเสียง… ${Math.round((p.ratio || 0) * 100)}%`;
-    return app.measureFailed ? 'อ่านเสียงในไฟล์นี้ไม่ได้' : '';
+    if (p || app.measuring) return app.earsReady ? `กำลังฟังเสียง… ${Math.round((p?.ratio || 0) * 100)}%` : 'กำลังโหลดตัวอ่านเสียง (ครั้งแรกราว 32 MB)…';
+    return app.measureFailed ? 'อ่านเสียงในไฟล์นี้ไม่ได้ ลองกด ⋯ แล้วเลือก “ฟังเสียงในไฟล์ใหม่”' : '';
   }
   function syncTimeline() {
     const n = now();

@@ -153,6 +153,7 @@ export default {
   ffmpegOutput(params) { return ['-map', '0:a:0', '-af', '...', '-f', 'null', '-']; },
   // หรือ ffmpegArgs(inputPath, params) ถ้าต้องรันแยก (ช้ากว่า)
   ffmpegArgs(inputPath, params) { return [...]; },
+  version: 1,                                // เพิ่มเลขเมื่อเปลี่ยนวิธีวัด งานเก่าจะวัดใหม่ให้
   parseLog(logLines, fileDuration) { return [{ start, end }]; },   // เวลาในไฟล์นั้น
   fromLevels(levels, rate, params) { return [{ start, end }]; },   // ไม่บังคับ: หาจากระดับเสียงแทน เมื่อ ffmpeg อ่านเสียงไม่ได้
   analysisKeys: ['...'],                     // setting ที่เปลี่ยนแล้วต้องวิเคราะห์ใหม่
@@ -344,4 +345,7 @@ const notes = {
 | สี/ฟอนต์ | ตัวแปรบนสุดของ `css/app.css` |
 | รองรับวิดีโอนามสกุลอื่น | `VIDEO_EXT` ใน `js/io/folder.js` (keyframe อ่านได้เฉพาะ MP4/MOV; นามสกุลอื่นจะตัดตรงเวลาแต่ภาพอาจกระตุก) |
 
-หลังแก้ไฟล์ใน `vendor/` ให้เพิ่ม `VERSION` ใน `sw.js` เพื่อให้ผู้ใช้ที่ติดตั้งแอปแล้วได้ไฟล์ใหม่
+ไฟล์ใน `vendor/` เก็บแยกจากโค้ดแอปและไม่โหลดใหม่ตอนออกเวอร์ชัน ถ้าแก้ไฟล์ในนั้นโดยใช้ชื่อเดิม ให้เพิ่มเลขท้าย `VENDOR` ใน `sw.js`
+
+งานที่เรียก ffmpeg หลายครั้งต่อกันต้องใช้ `const ff = ffmpeg.session()` แล้วเรียกผ่าน `ff` เสมอ (`js/media/ffmpeg.js`)
+เพื่อให้งานที่ถูกยกเลิกหยุดจริง ไม่ไปรบกวนงานที่เปิดทีหลัง

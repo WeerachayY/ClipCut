@@ -13,7 +13,7 @@ import { captureThumbnail } from './media/thumbnail.js';
 import { safeName } from './media/export.js';
 import { probeVideo } from './media/probe.js';
 import { runMediaAnalysis, readStreamInfo, compatSignature, isMediaDetector, keyframesViaFfprobe } from './media/analyze.js';
-import { ffmpeg } from './media/ffmpeg.js';
+import { ffmpeg, isCancelled } from './media/ffmpeg.js';
 import { h, clear, toast, ask, busy } from './ui/dom.js';
 import { formatTime } from './core/time.js';
 import { isEmpty as nothingMade } from './core/compose.js';
@@ -381,7 +381,7 @@ const app = {
     // which settings each stored result was computed with
     const paramsOf = (d) => {
       const p = { ...(d.defaults || {}), ...(s.detectorSettings[d.id] || {}) };
-      return JSON.stringify((d.analysisKeys || Object.keys(d.defaults || {})).map((k) => p[k]));
+      return JSON.stringify([d.version || 1, ...(d.analysisKeys || Object.keys(d.defaults || {})).map((k) => p[k])]);
     };
     const used = analysis._params || {};
     const only = detectors().filter((d) => isMediaDetector(d) && s.detectorSettings[d.id]?.enabled !== false && (!analysis[d.id] || used[d.id] !== paramsOf(d))).map((d) => d.id);
@@ -392,6 +392,8 @@ const app = {
 
     const jobId = s.jobId;
     const same = () => store.get().jobId === jobId && videosKey(store.get().videos) === key;
+    const ff = ffmpeg.session();
+    let stopped = false;
     let shown = -1;
     const say = (ratio) => { if (same() && Math.abs(ratio - shown) >= 0.01) { shown = ratio; store.set({ measuring: { ratio } }); } };
     measureAgain = false;
@@ -400,36 +402,48 @@ const app = {
       try {
         if (only.length || layers.length) {
           say(0);
-          const r = await runMediaAnalysis({ videos: s.videos, timeline: app.timeline(), settings: s.detectorSettings, only, layers, onProgress: ({ ratio }) => { if (ratio != null) say(ratio); } });
+          const r = await runMediaAnalysis({ videos: s.videos, timeline: app.timeline(), settings: s.detectorSettings, only, layers, ff, onProgress: ({ ratio }) => { if (ratio != null) say(ratio); } });
           if (!same()) return;
           const now = store.get();
           const params = { ...used, ...Object.fromEntries(only.map((id) => [id, paramsOf(detectors().find((d) => d.id === id))])) };
           store.set({ analysis: { ...analysis, ...r.analysis, _params: params }, analysisKey: key, layers: { ...now.layers, ...stampLayers(r.layers, key) }, measuring: null });
         }
         if (noKeyframes) {
-          const paths = await ffmpeg.mountInputs(s.videos.map((v) => v.file));
+          const paths = await ff.mountInputs(s.videos.map((v) => v.file));
           const videos = await Promise.all(s.videos.map(async (v, i) => {
             if (v.keyframes || v.kfTried) return v;
-            const r = await keyframesViaFfprobe(paths[i]).catch(() => null);
+            const r = await keyframesViaFfprobe(paths[i], ff).catch((e) => { if (isCancelled(e)) throw e; return null; });
             return { ...v, keyframes: r?.keyframes || null, kfSource: r ? 'ffprobe' : null, kfTried: true };
           }));
           if (same()) store.set({ videos });
         }
-        if (!store.get().compat) {
-          const sigs = s.videos.length > 1 ? (await readStreamInfo(s.videos.map((v) => v.file))).map(compatSignature) : [];
+        if (same() && !store.get().compat) {
+          const sigs = s.videos.length > 1 ? (await readStreamInfo(s.videos.map((v) => v.file), ff)).map(compatSignature) : [];
           if (same()) store.set({ compat: { ok: sigs.every((x) => x === sigs[0]), sigs } });
         }
       } catch (e) {
+        stopped = isCancelled(e);
+        if (stopped) return;
         if (same()) app.measureFailed = true;
         if (same() && !app.exporting) { console.warn('measure', e); toast('ฟังเสียงในไฟล์ไม่สำเร็จ คลื่นเสียงและการหาช่วงเงียบจะใช้ไม่ได้', 'error', 8000); }
       } finally {
         app.measuring = null;
         if (same()) store.set({ measuring: null });
         // asked for something else meanwhile (a setting changed, another job was opened)
-        if (measureAgain || (store.get().step === 'edit' && !same())) app.measure();
+        if (measureAgain || (store.get().step === 'edit' && (stopped || !same()))) app.measure();
       }
     })();
     return app.measuring;
+  },
+
+  /** ffmpeg is loaded (the first time it is a 32 MB download). */
+  get earsReady() { return ffmpeg.isLoaded; },
+
+  /** Listen to the recordings again from the start. */
+  remeasure() {
+    if (app.measuring) return;
+    store.set({ layers: {}, analysis: {}, analysisKey: null });
+    app.measure();
   },
 
   /** Stretches the detectors suggest cutting (source time), from the current transcript, sound and settings. */

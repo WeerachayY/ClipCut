@@ -38,17 +38,18 @@ export async function runExport({ plan, timeline, files, profile, options, outpu
     const big = parts.find((p) => estimatePartBytes(p, timeline) > MAX_OUTPUT_BYTES);
     if (big) throw new Error('ไฟล์ผลลัพธ์ใหญ่เกิน ~1.9 GB ซึ่งเกินหน่วยความจำของ browser ลองเพิ่มจุดแบ่งไฟล์ หรือเลือกแบบบีบอัด');
   }
-  await ffmpeg.load((m) => onProgress?.({ part: 0, parts: parts.length, ratio: 0, speed: null, message: m }));
-  const paths = await ffmpeg.mountInputs(files);
+  const ff = ffmpeg.session();
+  await ff.load((m) => onProgress?.({ part: 0, parts: parts.length, ratio: 0, speed: null, message: m }));
+  const paths = await ff.mountInputs(files);
   let hasAudio = true;
   if (profile.needsStreamInfo) {
-    const info = await readStreamInfo(files);
+    const info = await readStreamInfo(files, ff);
     hasAudio = info.every((streams) => streams.some((x) => x.startsWith('Audio')));
   }
   const results = [];
   const ext = outputExtension(profile, timeline);
   const fail = async (name, log, outPath) => {
-    await ffmpeg.deleteFile(outPath).catch(() => {});
+    await ff.deleteFile(outPath).catch(() => {});
     const tail = log.filter((l) => !/^\s*(frame|size)=/.test(l)).slice(-6).join('\n');
     throw new Error(`สร้าง ${name} ไม่สำเร็จ\n${tail}`);
   };
@@ -73,7 +74,7 @@ export async function runExport({ plan, timeline, files, profile, options, outpu
       let done = 0;
       for (const [k, segment] of part.segments.entries()) {
         const segPath = part.segments.length === 1 ? outPath : `/seg${part.index}_${k}.${ext}`;
-        const { code, log } = await ffmpeg.run(profile.perSegment.segmentArgs({ inputPath: paths[segment.fileIndex], segment, outPath: segPath, options }), {
+        const { code, log } = await ff.run(profile.perSegment.segmentArgs({ inputPath: paths[segment.fileIndex], segment, outPath: segPath, options }), {
           // -ss as an output option: the clock runs from the start of the file, and from 0 once inside the piece
           onTime: (t) => report(done + Math.min(segment.duration, Math.max(0, t))),
         });
@@ -83,21 +84,21 @@ export async function runExport({ plan, timeline, files, profile, options, outpu
         report(done);
       }
       if (tmp.length > 1) {
-        await ffmpeg.writeText(listPath, `ffconcat version 1.0\n${tmp.map((p) => `file '${p}'`).join('\n')}\n`);
-        const { code, log } = await ffmpeg.run(profile.perSegment.joinArgs({ listPath, outPath, options }));
-        for (const p of tmp) await ffmpeg.deleteFile(p).catch(() => {});
+        await ff.writeText(listPath, `ffconcat version 1.0\n${tmp.map((p) => `file '${p}'`).join('\n')}\n`);
+        const { code, log } = await ff.run(profile.perSegment.joinArgs({ listPath, outPath, options }));
+        for (const p of tmp) await ff.deleteFile(p).catch(() => {});
         if (code !== 0) await fail(name, log, outPath);
       }
     } else {
-      await ffmpeg.writeText(listPath, buildConcatList(part, (i) => paths[i]));
+      await ff.writeText(listPath, buildConcatList(part, (i) => paths[i]));
       const args = profile.buildArgs({ listPath, outPath, options, segments: part.segments, inputPaths: paths, hasAudio });
-      const { code, log } = await ffmpeg.run(args, { onTime: report });
+      const { code, log } = await ff.run(args, { onTime: report });
       if (code !== 0) await fail(name, log, outPath);
     }
     onProgress?.({ part: part.index, parts: parts.length, ratio: 1, speed: null, message: `กำลังบันทึก ${name}` });
-    const data = await ffmpeg.readFile(outPath);
-    await ffmpeg.deleteFile(outPath);
-    await ffmpeg.deleteFile(listPath).catch(() => {});
+    const data = await ff.readFile(outPath);
+    await ff.deleteFile(outPath);
+    await ff.deleteFile(listPath).catch(() => {});
     await writeOutput(name, data);
     results.push({ name, bytes: data.byteLength, duration: part.duration });
   }

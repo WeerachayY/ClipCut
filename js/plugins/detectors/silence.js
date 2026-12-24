@@ -17,6 +17,7 @@ export function parseSilenceLog(lines, fileDuration) {
 
 export default {
   id: 'silence',
+  version: 2, // measured again in jobs that have an older result
   label: 'เสียงเงียบ',
   description: 'วัดจากเสียงจริงในวิดีโอ ใช้ปรับขอบช่วงตัดให้แม่นขึ้น (ใช้เวลาวิเคราะห์ราว 1 นาทีต่อชั่วโมง)',
   needs: 'audio',

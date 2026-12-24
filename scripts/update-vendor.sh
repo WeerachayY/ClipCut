@@ -21,4 +21,4 @@ done
 cp node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-500-normal.woff2 "$ROOT/vendor/fonts/"
 cp node_modules/@fontsource/ibm-plex-sans-thai/LICENSE "$ROOT/vendor/fonts/LICENSE-OFL.txt"
 
-echo "Updated vendor/ (ffmpeg $FF, core $CORE). Remember to bump VERSION in sw.js."
+echo "Updated vendor/ (ffmpeg $FF, core $CORE). Remember to raise the number of VENDOR in sw.js."

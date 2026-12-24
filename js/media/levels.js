@@ -6,15 +6,17 @@ import { mediabunny } from '../render/assets.js';
  * Mean absolute level per 1/rate s, all channels together.
  * @param {File} file
  * @param {number} rate values per second
- * @param {{onTime?:(sec:number)=>void}} hooks
- * @returns {Promise<Float32Array|null>} null when there is no sound track the browser can decode
+ * @param {{onTime?:(sec:number)=>void}} hooks  onTime may throw to stop
+ * @returns {Promise<{track:boolean, levels:Float32Array|null}>} track: is there a sound track; levels: null when the
+ *   browser cannot decode it
  */
-export async function levelsViaBrowser(file, rate, { onTime } = {}) {
+export async function listenInBrowser(file, rate, { onTime } = {}) {
   const MB = await mediabunny();
   const input = new MB.Input({ formats: MB.ALL_FORMATS, source: new MB.BlobSource(file) });
   try {
     const track = await input.getPrimaryAudioTrack();
-    if (!track || !(await track.canDecode())) return null;
+    if (!track) return { track: false, levels: null };
+    if (!(await track.canDecode())) return { track: true, levels: null };
     const n = Math.ceil((await track.computeDuration()) * rate) + 1;
     const sum = new Float32Array(n);
     const count = new Uint16Array(n);
@@ -32,9 +34,9 @@ export async function levelsViaBrowser(file, rate, { onTime } = {}) {
         }
       }
       s.close();
-      if (timestamp - said > 2) { said = timestamp; onTime?.(timestamp); }
+      if (timestamp - said > 2 || !said) { said = timestamp; onTime?.(timestamp); }
     }
     for (let k = 0; k < n; k++) if (count[k]) sum[k] /= count[k];
-    return sum;
+    return { track: true, levels: sum };
   } finally { input.dispose?.(); }
 }

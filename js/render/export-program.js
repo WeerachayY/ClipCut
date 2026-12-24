@@ -49,11 +49,12 @@ export async function exportProgram({ mode, program, plan, timeline, files, comp
   const parts = program.parts;
   const ext = outputExtension(profile, timeline, options);
   const say = (part, ratio, message, speed = null) => onProgress?.({ part: part.index, parts: parts.length, ratio, speed, message });
-  await ffmpeg.load((m) => onProgress?.({ part: 0, parts: parts.length, ratio: 0, message: m }));
+  const ff = ffmpeg.session();
+  await ff.load((m) => onProgress?.({ part: 0, parts: parts.length, ratio: 0, message: m }));
 
   const clips = compose?.clips || [];
   const used = [...new Set(clips.map((c) => c.asset).filter(Boolean))].map((id) => assets.get(id)).filter(Boolean);
-  const paths = await ffmpeg.mountInputs([...files, ...used.map((a) => a.file)]);
+  const paths = await ff.mountInputs([...files, ...used.map((a) => a.file)]);
   const mainPaths = paths.slice(0, files.length);
   const assetPaths = Object.fromEntries(used.map((a, i) => [a.id, paths[files.length + i]]));
   const assetHasAudio = Object.fromEntries(used.map((a) => [a.id, a.kind === 'audio' || !!a.hasAudio]));
@@ -74,18 +75,18 @@ export async function exportProgram({ mode, program, plan, timeline, files, comp
       part, mainPaths, mainHasAudio, mainChannels, clips: sounding, assetPaths, assetHasAudio, assetChannels, mainVolume: compose?.mainVolume ?? 1, leadInputs, outArgs,
     });
     const runFfmpeg = async (args, outPath, from, to, message) => {
-      const { code, log } = await ffmpeg.run(args, {
+      const { code, log } = await ff.run(args, {
         onTime: (t) => {
           const el = (performance.now() - started) / 1000;
           say(part, from + (to - from) * Math.min(1, t / Math.max(0.1, part.duration)), message, el > 1 ? t / el : null);
         },
       });
       if (code !== 0) {
-        await ffmpeg.deleteFile(outPath);
+        await ff.deleteFile(outPath);
         throw new Error(`สร้าง ${name} ไม่สำเร็จ\n${log.filter((l) => !/^\s*(frame|size)=/.test(l)).slice(-6).join('\n')}`);
       }
-      const bytes = await ffmpeg.readFile(outPath);
-      await ffmpeg.deleteFile(outPath);
+      const bytes = await ff.readFile(outPath);
+      await ff.deleteFile(outPath);
       return bytes;
     };
 
@@ -101,12 +102,12 @@ export async function exportProgram({ mode, program, plan, timeline, files, comp
       // the picture straight from the recordings (keyframe-aligned plan), the sound mixed again
       const list = `/list${part.index}.txt`;
       // the plan's segments, not the program's: pieces next to each other must stay one stretch of copied picture
-      await ffmpeg.writeText(list, buildConcatList(plan.parts[part.index], (i) => mainPaths[i]));
+      await ff.writeText(list, buildConcatList(plan.parts[part.index], (i) => mainPaths[i]));
       const out = `/out${part.index}.mp4`;
       const args = audioArgs(['-map', '0:v:0', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '160k', '-avoid_negative_ts', 'make_zero', '-movflags', '+faststart', '-y', out],
         ['-f', 'concat', '-safe', '0', '-i', list]);
       const bytes = await runFfmpeg(args, out, 0, 1, `กำลังต่อไฟล์และผสมเสียง ${name}`);
-      await ffmpeg.deleteFile(list);
+      await ff.deleteFile(list);
       await writeOutput(name, bytes);
       results.push({ name, bytes: bytes.byteLength, duration: part.duration });
       continue;

@@ -16,6 +16,12 @@ export function parseStatsTime(line) {
   return m[1] ? -v : v;
 }
 
+/** The work this call belongs to was cancelled. */
+export class FFmpegCancelled extends Error {
+  constructor() { super('ffmpeg: cancelled'); this.name = 'FFmpegCancelled'; }
+}
+export const isCancelled = (e) => e instanceof FFmpegCancelled;
+
 class FFmpegService {
   constructor() {
     this.ff = null;
@@ -24,13 +30,14 @@ class FFmpegService {
     this.mountKey = null;
     this.queue = Promise.resolve();
     this.logListeners = new Set();
+    this.gen = 0;              // goes up with every cancel()
   }
 
   get isLoaded() { return !!this.ff; }
 
   async load(onStatus) {
     if (this.ff) return this.ff;
-    if (this.loading) return this.loading;
+    if (this.loading) { onStatus?.('กำลังโหลดตัวประมวลผลวิดีโอ…'); return this.loading; }
     this.loading = (async () => {
       onStatus?.('กำลังโหลดตัวประมวลผลวิดีโอ (ครั้งแรกราว 32 MB)…');
       const ff = new FFmpeg();
@@ -45,9 +52,30 @@ class FFmpegService {
     try { return await this.loading; } finally { this.loading = null; }
   }
 
-  /** Serialise all calls: ffmpeg.wasm runs one command at a time. */
+  /**
+   * The same calls, tied to one piece of work: after cancel() every one of them is refused, also those made later.
+   * A job that takes several calls must use a session. Otherwise what is left of it would go on working in the
+   * middle of the next job, e.g. mount its own files over the ones being read.
+   */
+  session() {
+    const gen = this.gen;
+    const tied = (name) => (...args) => (gen === this.gen ? this[name](...args) : Promise.reject(new FFmpegCancelled()));
+    const calls = Object.fromEntries(['load', 'mountInputs', 'run', 'probe', 'writeText', 'readFile', 'deleteFile'].map((n) => [n, tied(n)]));
+    /** Throws once the session is over; for work between the calls. */
+    return { ...calls, check: () => { if (gen !== this.gen) throw new FFmpegCancelled(); } };
+  }
+
+  /** Serialise all calls: ffmpeg.wasm runs one command at a time. fn gets the loaded ffmpeg. */
   #enqueue(fn) {
-    const run = this.queue.then(fn, fn);
+    const gen = this.gen;
+    const alive = () => { if (gen !== this.gen) throw new FFmpegCancelled(); };
+    const work = async () => {
+      alive();
+      const ff = await this.load();
+      alive();
+      try { return await fn(ff); } catch (e) { alive(); throw e; } // a terminated worker fails in its own words
+    };
+    const run = this.queue.then(work, work);
     this.queue = run.catch(() => {});
     return run;
   }
@@ -55,13 +83,14 @@ class FFmpegService {
   /**
    * Mount input files read-only. Each file gets its own folder so equal names never clash.
    * @param {File[]} files
+   * @param {{fresh?:boolean}} o  fresh: mount again even when these files are mounted already
    * @returns {Promise<string[]>} paths inside ffmpeg's filesystem, same order as files
    */
-  mountInputs(files) {
-    return this.#enqueue(async () => {
-      const ff = await this.load();
+  mountInputs(files, { fresh = false } = {}) {
+    return this.#enqueue(async (ff) => {
       const key = files.map((f) => `${f.name}:${f.size}:${f.lastModified}`).join('|');
-      if (key !== this.mountKey) {
+      if (fresh || key !== this.mountKey) {
+        this.mountKey = null; // until all of them are in place
         for (const mp of this.mounted) { try { await ff.unmount(mp); await ff.deleteDir(mp); } catch { /* already gone */ } }
         this.mounted = [];
         try { await ff.createDir('/in'); } catch { /* exists */ }
@@ -84,8 +113,7 @@ class FFmpegService {
    * @returns {Promise<{code:number, log:string[]}>}
    */
   run(args, { onLine, onTime } = {}) {
-    return this.#enqueue(async () => {
-      const ff = await this.load();
+    return this.#enqueue(async (ff) => {
       const log = [];
       const listener = (line) => {
         log.push(line);
@@ -104,21 +132,23 @@ class FFmpegService {
   }
 
   /** Run ffprobe (output usually goes to a file with "-o /path"). */
-  probe(args) {
-    return this.#enqueue(async () => (await this.load()).ffprobe(args));
-  }
+  probe(args) { return this.#enqueue((ff) => ff.ffprobe(args)); }
 
-  writeText(path, text) { return this.#enqueue(async () => (await this.load()).writeFile(path, new TextEncoder().encode(text))); }
-  readFile(path) { return this.#enqueue(async () => (await this.load()).readFile(path)); }
-  deleteFile(path) { return this.#enqueue(async () => { try { await (await this.load()).deleteFile(path); } catch { /* not there */ } }); }
+  writeText(path, text) { return this.#enqueue((ff) => ff.writeFile(path, new TextEncoder().encode(text))); }
+  readFile(path) { return this.#enqueue((ff) => ff.readFile(path)); }
+  deleteFile(path) { return this.#enqueue(async (ff) => { try { await ff.deleteFile(path); } catch { /* not there */ } }); }
 
-  /** Stop whatever is running. The next call starts a fresh worker. */
+  /**
+   * Stop whatever is running; everything still waiting is refused. The next call starts a fresh worker.
+   * One that is still loading is kept: nothing has used it yet, and the 32 MB need not be fetched again.
+   */
   cancel() {
+    this.gen++;
     if (this.ff) { try { this.ff.terminate(); } catch { /* ignore */ } }
     this.ff = null;
-    this.loading = null;
     this.mounted = [];
     this.mountKey = null;
+    this.logListeners.clear();
     this.queue = Promise.resolve();
   }
 }
