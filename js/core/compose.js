@@ -7,8 +7,9 @@
 //   clips:  [clip]
 //   speed:  {pieceKey: speed setting (core/speed.js)}
 //   mainVolume: 0..2
+//   captions?: {on, size, y, bg, speakers}   transcript lines on the picture (core/captions.js)
 // }
-// clip (all):   {id, track, kind:'text'|'image'|'video'|'audio', start, duration}   start/duration on the program clock
+// clip (all):   {id, track, kind:'text'|'image'|'video'|'audio', start, duration, name?}   start/duration on the program clock
 // text:         text, style:{font, weight, size, color, stroke, strokeWidth, bg:'none'|'box'|'bar', bgColor, align, shadow}, box:{x,y,w}, anim:{in, out, dur}, preset
 // image/video:  asset, offset (seconds into the media), box:{x,y,w}, opacity, volume (video)
 // audio:        asset, offset, volume, fadeIn, fadeOut, duck:'off'|'light'|'medium'|'strong'
@@ -221,7 +222,9 @@ export const hasVisual = (c) => !!c?.clips?.some((k) => k.kind !== 'audio');
 export const hasSpeed = (c) => Object.values(c?.speed || {}).some((s) => !isNormal(s));
 /** Anything that changes the sound: extra audio, video overlays with sound, main volume. */
 export const hasAudioMix = (c) => !!c && (c.clips.some((k) => k.kind === 'audio' || (k.kind === 'video' && (k.volume ?? 1) > 0)) || Math.abs((c.mainVolume ?? 1) - 1) > 1e-6);
-export const isEmpty = (c) => !c || (!c.clips.length && !hasSpeed(c) && Math.abs((c.mainVolume ?? 1) - 1) < 1e-6);
+/** What a clip is called on screen: the name it was given, its text, or its file's name. */
+export const clipName = (k, asset) => (k.kind === 'text' ? String(k.text || '').split('\n')[0] : k.name || asset?.name || '');
+export const isEmpty = (c) => !c || (!c.clips.length && !c.captions?.on && !hasSpeed(c) && Math.abs((c.mainVolume ?? 1) - 1) < 1e-6);
 
 export function summary(c) {
   const n = (kind) => (c?.clips || []).filter((k) => k.kind === kind).length;

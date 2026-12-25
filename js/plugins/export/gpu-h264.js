@@ -6,7 +6,7 @@ export default {
   media: 'video',
   render: 'gpu',
   renderOnly: true, // always through render/export-program.js, even with nothing composed
-  handles: ['audio', 'speed', 'visual'],
+  handles: ['audio', 'speed', 'visual', 'mixed'],
   label: 'ตัดเป๊ะ',
   description: 'ตรงเฟรม ใส่ข้อความ เพลง ความเร็วได้ ใช้การ์ดจอถ้ามี',
   speed: 'slow',

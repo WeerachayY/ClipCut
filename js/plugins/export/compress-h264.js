@@ -11,6 +11,7 @@ export default {
   experimental: true,
   snapToKeyframes: false,
   needsStreamInfo: true,
+  handles: ['mixed'], // clips of different sizes: fitted into the first one's shape
   outputExtension: 'mp4',
   options: [
     {
@@ -35,12 +36,22 @@ export default {
     },
   ],
   /**
-   * @param {{outPath:string, options:object, segments:{fileIndex,inpoint,outpoint}[], inputPaths:string[], hasAudio:boolean}} a
+   * @param {{outPath:string, options:object, segments:{fileIndex,inpoint,outpoint}[], inputPaths:string[], sound:boolean[], sizes:{width,height}[]}} a
+   *   sound, sizes: of every input file
    */
-  buildArgs({ outPath, options, segments, inputPaths, hasAudio = true }) {
+  buildArgs({ outPath, options, segments, inputPaths, sound = [], sizes = [] }) {
     const o = { height: '720', fps: '15', crf: '26', preset: 'veryfast', audio: '96k', ...options };
+    const hasAudio = segments.some((s) => sound[s.fileIndex] !== false);
     const v = [];
-    if (o.height !== 'keep') v.push(`scale=-2:'min(${o.height},ih)'`);
+    const used = segments.map((s) => sizes[s.fileIndex]).filter(Boolean);
+    if (used.some((x) => x.width !== used[0].width || x.height !== used[0].height)) {
+      // one picture size for all: the first clip's, the others fitted inside with black around them
+      const even = (x) => Math.max(2, Math.round(x / 2) * 2);
+      const h = o.height === 'keep' ? used[0].height : Math.min(used[0].height, Number(o.height));
+      const box = `${even((used[0].width * h) / used[0].height)}:${even(h)}`;
+      v.push(`scale=${box}:force_original_aspect_ratio=decrease:force_divisible_by=2`, `pad=${box}:(ow-iw)/2:(oh-ih)/2`);
+      if (o.fps === 'keep') v.push('fps=30');
+    } else if (o.height !== 'keep') v.push(`scale=-2:'min(${o.height},ih)'`);
     if (o.fps !== 'keep') v.push(`fps=${o.fps}`);
     v.push('format=yuv420p', 'setsar=1');
     const args = ['-hide_banner'];
@@ -51,9 +62,14 @@ export default {
     });
     let fc = '';
     let pads = '';
-    segments.forEach((_, i) => {
+    segments.forEach((s, i) => {
       fc += `[${i}:v:0]${v.join(',')}[v${i}];`;
-      if (hasAudio) fc += `[${i}:a:0]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[a${i}];`;
+      // a clip without sound gets silence as long as its picture
+      if (hasAudio) {
+        fc += sound[s.fileIndex] === false
+          ? `anullsrc=r=48000:cl=stereo,atrim=duration=${((s.outpoint ?? s.inpoint + 1) - s.inpoint).toFixed(3)},aformat=sample_fmts=fltp[a${i}];`
+          : `[${i}:a:0]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[a${i}];`;
+      }
       pads += `[v${i}]${hasAudio ? `[a${i}]` : ''}`;
     });
     fc += `${pads}concat=n=${segments.length}:v=1:a=${hasAudio ? 1 : 0}[v]${hasAudio ? '[a]' : ''}`;

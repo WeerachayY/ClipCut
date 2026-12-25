@@ -61,7 +61,7 @@ class FFmpegService {
     const gen = this.gen;
     const tied = (name) => (...args) => (gen === this.gen ? this[name](...args) : Promise.reject(new FFmpegCancelled()));
     const calls = Object.fromEntries(['load', 'mountInputs', 'run', 'probe', 'writeText', 'readFile', 'deleteFile'].map((n) => [n, tied(n)]));
-    /** Throws once the session is over; for work between the calls. */
+    // check() throws once the session is over; for work between the calls
     return { ...calls, check: () => { if (gen !== this.gen) throw new FFmpegCancelled(); } };
   }
 

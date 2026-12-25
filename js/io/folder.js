@@ -75,6 +75,44 @@ export async function pickFiles() {
   return { handles, files: await Promise.all(handles.map((h) => h.getFile())) };
 }
 
+/** Edge/Chrome: anything that can be put in an open job. Returns [{file, handle}]. */
+export async function pickMedia() {
+  const handles = await window.showOpenFilePicker({
+    id: 'clipcut-files',
+    multiple: true,
+    types: [{
+      description: 'วิดีโอ, เสียง, รูป และซับ / บทพูด',
+      accept: {
+        'video/mp4': ['.mp4', '.m4v'], 'video/quicktime': ['.mov'], 'video/webm': ['.webm'],
+        'audio/mpeg': ['.mp3'], 'audio/mp4': ['.m4a'], 'audio/wav': ['.wav'],
+        'image/png': ['.png'], 'image/jpeg': ['.jpg', '.jpeg'], 'image/webp': ['.webp'],
+        'text/plain': ['.srt', '.vtt', '.txt'],
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document': ['.docx'],
+      },
+    }],
+  });
+  return Promise.all(handles.map(async (handle) => ({ file: await handle.getFile(), handle })));
+}
+
+/** Files dropped on an open job, with handles where the browser gives them: [{file, handle}]. Call it in the event itself. */
+export async function itemsFromDrop(dataTransfer) {
+  const got = [...(dataTransfer.items || [])].filter((it) => it.kind === 'file')
+    .map((it) => ({ file: it.getAsFile(), handle: it.getAsFileSystemHandle?.().catch(() => null) ?? null }));
+  if (!got.length) return [...(dataTransfer.files || [])].map((file) => ({ file, handle: null }));
+  const out = [];
+  for (const g of got) {
+    const handle = await g.handle;
+    if (handle?.kind === 'directory') { for await (const x of handle.values()) if (x.kind === 'file') out.push({ file: await x.getFile(), handle: x }); }
+    else if (handle) out.push({ file: await handle.getFile(), handle });
+    else if (g.file) out.push({ file: g.file, handle: null });
+  }
+  return out;
+}
+
+export const isTranscript = (name) => TRANSCRIPT_EXT.includes(ext(name));
+/** Can be a recording of the main track (video jobs: mp4/mov, audio jobs: mp3/m4a/wav). */
+export const isRecording = (name, kind) => (kind === 'audio' ? AUDIO_EXT : VIDEO_EXT).includes(ext(name));
+
 /** Other browsers: a plain file input. Resolves [] when the user cancels. */
 export function pickFilesWithInput() {
   return new Promise((resolve) => {

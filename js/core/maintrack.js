@@ -4,7 +4,7 @@
 //
 // A "work" object is the part of the state these functions change together: { edit, arrange, compose }.
 import * as C from './cuts.js';
-import { emptyArrange, clipList, isReordered } from './arrange.js';
+import { emptyArrange, clipList, isReordered, isOff } from './arrange.js';
 import { buildPlan, buildClipPlan } from './plan.js';
 import { buildProgram, locate, toProgram } from './program.js';
 import { sliceSpeed, isNormal } from './speed.js';
@@ -23,12 +23,12 @@ export function mainClips(work, duration) {
   return clipList(arrangeOf(work), pieces)
     .filter((c) => !isGone(byKey.get(c.key)))
     // numbered by their place on the timeline, the way the person sees them
-    .map((c, i) => { const p = byKey.get(c.key); return { ...c, number: i + 1, name: c.named ? c.name : `คลิป ${i + 1}`, on: true, split: !!p.leftMark?.split, splitLabel: p.leftMark?.label || '', piece: p }; });
+    .map((c, i) => { const p = byKey.get(c.key); return { ...c, number: i + 1, name: c.named ? c.name : work.arrange?.labels?.[c.key] || `คลิป ${i + 1}`, on: true, off: isOff(work.arrange, c.key), split: !!p.leftMark?.split, splitLabel: p.leftMark?.label || '', piece: p }; });
 }
 
 /**
  * Plan of the main track (core/plan.js).
- * @param {{snap?:boolean, separate?:boolean}} o  separate = every clip its own file, only the ticked ones
+ * @param {{snap?:boolean, separate?:boolean}} o  separate = every clip its own file
  */
 export function planOf(work, timeline, { snap = false, separate = false } = {}) {
   const D = timeline.duration;
@@ -39,19 +39,25 @@ export function planOf(work, timeline, { snap = false, separate = false } = {}) 
   return buildPlan(timeline, cuts, splits, { snap });
 }
 
-/**
- * Plan and program (core/program.js) of a work object. With `separate`, unticked clips are left out of the
- * parts but the clock is untouched, so text and music stay where they were put.
- */
+/** Plan and program (core/program.js) of a work object, clips marked "ไม่เอา" included (dropSkipped takes them out). */
 export function buildWork(work, timeline, { snap = false, separate = false } = {}) {
   const plan = planOf(work, timeline, { snap, separate });
   const program = buildProgram(plan, { pieces: C.piecesOf(work.edit, timeline.duration), speed: work.compose?.speed || {} });
-  if (!separate) return { plan, program };
-  const off = arrangeOf(work).off;
-  const keep = plan.parts.map((p, i) => (off[p.ranges[0]?.key] ? -1 : i)).filter((i) => i >= 0);
-  const pick = (parts) => keep.map((i, index) => ({ ...parts[i], index }));
-  const parts = pick(plan.parts);
-  return { plan: { ...plan, parts, keptDuration: parts.reduce((a, p) => a + p.duration, 0) }, program: { ...program, parts: pick(program.parts) } };
+  return { plan, program };
+}
+
+/**
+ * The work as it is exported: clips marked "ไม่เอา" removed, exactly as if they had been deleted (text and music
+ * move along). Clips without a name keep the number they have on the timeline.
+ * @returns {{work, skipped:{key,name,start,end}[]}}
+ */
+export function dropSkipped(work, timeline, { mediaLength } = {}) {
+  const clips = mainClips(work, timeline.duration);
+  const skipped = clips.filter((c) => c.off).map(({ key, name, start, end }) => ({ key, name, start, end }));
+  if (!skipped.length) return { work, skipped };
+  const labels = Object.fromEntries(clips.map((c) => [c.key, c.name]));
+  const r = settleMain({ ...work, arrange: { ...arrangeOf(work), labels } }, { edit: skipped.reduce((e, c) => removePiece(e, c.key), work.edit) }, { timeline, mediaLength });
+  return { work: r.work, skipped };
 }
 
 /** Carry speeds and names over to the pieces of a changed edit (a split or trimmed clip keeps its look). */
@@ -60,6 +66,7 @@ function carry(before, after, duration) {
   const now = C.piecesOf(after.edit, duration);
   const speed = { ...(after.compose?.speed || {}) };
   const names = { ...arrangeOf(after).names };
+  const off = { ...arrangeOf(after).off };
   let order = arrangeOf(after).order;
   for (const p of now) {
     const inside = old.find((o) => p.start >= o.start - EPS && p.end <= o.end + EPS);
@@ -71,6 +78,7 @@ function carry(before, after, duration) {
         const s = sliceSpeed(sp, (p.start - inside.start) / L, (p.end - inside.start) / L);
         if (isNormal(s)) delete speed[p.key]; else speed[p.key] = s;
       }
+      if (inside.key !== p.key && isOff(before.arrange, inside.key)) off[p.key] = true; // both halves of a skipped clip
       const name = arrangeOf(before).names[inside.key];
       if (name && !isGone(p) && isGone(now.find((x) => x.key === inside.key) || p) && !names[p.key]) names[p.key] = name;
       continue;
@@ -81,9 +89,10 @@ function carry(before, after, duration) {
     const from = host[0].key;
     if (before.compose?.speed?.[from] && !speed[p.key]) speed[p.key] = before.compose.speed[from];
     if (arrangeOf(before).names[from]) names[p.key] = arrangeOf(before).names[from];
+    if (isOff(before.arrange, from)) off[p.key] = true;
     if (order.includes(from)) order = order.filter((k) => k !== p.key).map((k) => (k === from ? p.key : k));
   }
-  return { ...after, arrange: { ...arrangeOf(after), names, order }, compose: { ...(after.compose || emptyCompose()), speed } };
+  return { ...after, arrange: { ...arrangeOf(after), names, off, order }, compose: { ...(after.compose || emptyCompose()), speed } };
 }
 
 /**
@@ -265,10 +274,38 @@ export function markFiles(edit, timeline) {
   return e;
 }
 
+/**
+ * Recordings were added at the end of the source timeline (so no cut point changes its time): make each one a
+ * clip of its own and put them in front of clip `beforeKey` (null = at the end). Text and music move along.
+ * @param {object} before  work on the timeline `from`
+ * @param {{from, to, beforeKey?:string|null, at?:number, mediaLength?:(clip)=>number}} o  `to` = `from` + the new files
+ * @returns {{work, program, at:number, keys:string[]}}  keys = the new clips
+ */
+export function insertFiles(before, { from, to, beforeKey = null, at = 0, mediaLength } = {}) {
+  const D = to.duration;
+  let { edit } = before;
+  const keys = [];
+  for (const f of to.files.slice(from.files.length)) {
+    if (f.start > 0) edit = C.addMark(edit, f.start, D, { origin: 'file' }).edit;
+    const p = C.piecesOf(edit, D).find((x) => Math.abs(x.start - f.start) < 0.06);
+    if (!p) continue;
+    // a new cut point copies the state of the piece it cuts, and that one may be deleted
+    edit = C.setPieceStatus(edit, p.key, 'keep');
+    keys.push(p.key);
+  }
+  let work = { ...before, edit };
+  for (const key of keys) work = { ...work, arrange: moveClipBefore(work, key, beforeKey, D) };
+  const oldP = buildWork(before, from).program;
+  const newP = buildWork(work, to).program;
+  const map = (T) => follow(oldP, newP, T);
+  work = { ...work, compose: rippleClips(work.compose || emptyCompose(), map, { oldEnd: oldP.duration, newEnd: newP.duration, mediaLength }) };
+  return { work, program: newP, at: map(at), keys };
+}
+
 /** Nothing decided yet (only the cut points between files). */
 export const isUntouched = (work) => work.edit.marks.every((m) => m.origin === 'file' && !m.split)
   && Object.values(work.edit.pieces).every((r) => r.status === 'keep')
-  && !(work.arrange?.order || []).length && !(work.compose?.clips || []).length && !Object.keys(work.compose?.speed || {}).length;
+  && !(work.arrange?.order || []).length && !Object.values(work.arrange?.off || {}).some(Boolean) && !(work.compose?.clips || []).length && !Object.keys(work.compose?.speed || {}).length;
 
 /**
  * Bring work saved by 0.8 and earlier to the one-screen model: undecided suggestions are no longer stored in

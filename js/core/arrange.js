@@ -2,6 +2,7 @@
 // named, reordered, and exported one file each or joined into one.
 // State (kept with the job): { mode: 'cut'|'clips', output: 'separate'|'joined', order: [pieceKey], off: {key:true}, names: {key:name}, v }
 // Since 0.9 (v: 2) `order` is the order on the timeline, and mode 'clips' only means "export every clip as its own file".
+// Since 0.10 `off` means "ไม่เอา": the clip stays on the timeline, greyed, and is left out of whatever is exported.
 export const emptyArrange = () => ({ mode: 'cut', output: 'separate', order: [], off: {}, names: {}, v: 2 });
 
 /**
@@ -42,6 +43,8 @@ export function moveClip(arrange, pieces, key, to) {
   return { ...arrange, order };
 }
 
+/** Marked "ไม่เอา": on the timeline, but not in the result. */
+export const isOff = (arrange, key) => !!arrange?.off?.[key];
 export const setClipOn = (arrange, key, on) => ({ ...arrange, off: { ...arrange.off, [key]: !on } });
 export const setClipName = (arrange, key, name) => {
   const names = { ...arrange.names };

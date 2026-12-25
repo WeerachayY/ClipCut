@@ -27,6 +27,10 @@ export function inspect(body, ed) {
   return project(body, ed);
 }
 
+/** Name of what is picked, first thing in its panel (also: double click on the timeline, F2). */
+const nameField = (value, placeholder, set) => h('label.field.name-field', h('span.lab', h('span', 'ชื่อ')), h('input', { type: 'text', value, placeholder, maxlength: 60, onchange: (e) => set(e.target.value) }));
+const overlayName = (ed, c, a) => nameField(c.name || '', a?.name || 'ตั้งชื่อ', (v) => ed.change((k) => K.updateClip(k, c.id, { name: v.replace(/\s+/g, ' ').trim() || undefined })));
+
 /** Helpers bound to one overlay clip. */
 function tools(ed, id) {
   const patch = (p, o) => ed.change((k) => K.updateClip(k, id, p), o);
@@ -73,9 +77,11 @@ function project(body, ed) {
   const row = (k, v) => h('div.fact', h('span', k), h('b', v));
   const facts = h('div.facts');
   const draw = () => {
-    const now = ed.program();
+    const now = ed.app.build().program; // without the clips marked "ไม่เอา"
+    const off = ed.clips().filter((c) => c.off).length;
     clear(facts,
       row('ความยาว', formatTime(now.duration)),
+      off ? row('ไม่เอา', `${off} ท่อน`) : null,
       row('ต้นฉบับ', formatTime(D)),
       ed.gaps().length ? row('ตัดออก', formatTime(C.piecesOf(ed.work().edit, D).filter((p) => p.status === 'delete').reduce((a, p) => a + p.end - p.start, 0))) : null,
       size && !ed.audioOnly ? row('ภาพ', `${size.width}×${size.height} · ${ed.tl.fps || 30} fps`) : null,
@@ -167,13 +173,16 @@ function mainClip(body, ed, key) {
   const first = all[0]?.key === key;
 
   clear(body,
-    title(ed.audioOnly ? 'คลิปเสียง' : 'คลิปวิดีโอ', c.named ? c.name : tl.locate(p.start + 0.01) ? tl.files[tl.locate(p.start + 0.01).index].name : ''),
+    title(ed.audioOnly ? 'คลิปเสียง' : 'คลิปวิดีโอ', tl.files[tl.locate(p.start + 0.01).index]?.name || ''),
+    nameField(c.named ? c.name : '', c.name, (v) => ed.main((w) => ({ arrange: setClipName(w.arrange, key, v) }))),
+    all.length > 1 ? h('div.order', h('span', `ท่อนที่ ${c.number} จาก ${all.length}`),
+      [['first', 'toStart', 'ย้ายไปแรกสุด'], ['prev', 'chev1L', 'ย้ายไปก่อนหน้า'], ['next', 'chev1R', 'ย้ายไปถัดไป'], ['last', 'toEnd', 'ย้ายไปท้ายสุด']].map(([where, ic, label]) => h('button.tool.sm', { type: 'button', 'aria-label': label, 'data-tip': label, disabled: (where === 'first' || where === 'prev') ? c.number === 1 : c.number === all.length, onclick: () => { ed.moveTo(key, where); ed.reinspect(); } }, icon(ic, 15)))) : null,
+    tick('ไม่เอาท่อนนี้ (ข้ามตอนเล่นและส่งออก)', c.off, () => ed.toggleOff(key)),
     section('ความเร็ว', mode, speed, sp.mode !== 'normal' ? h('p.hint', `${formatDuration(len)} → `, out) : null,
       sp.mode !== 'normal' ? tick('เสียงสูง-ต่ำตามความเร็ว', sp.pitch, (v) => { setSp({ ...sp, pitch: v }); ed.reinspect(); }) : null,
       sp.mode !== 'normal' && all.length > 1 ? h('button.link', { type: 'button', onclick: () => { ed.main((w) => ({ compose: all.reduce((acc, x) => K.setSpeed(acc, x.key, sp), w.compose) })); toast(`ใช้กับทั้ง ${all.length} คลิปแล้ว`); } }, `ใช้กับทุกคลิป (${all.length})`) : null),
     section(null, slider({ label: 'เสียงวิดีโอหลัก (ทุกคลิป)', min: 0, max: 2, step: 0.05, value: ed.compose().mainVolume ?? 1, fmt: pct, reset: 1, done: ed.endDrag, set: (v, o) => ed.change((k) => ({ ...k, mainVolume: v }), o) })),
     fold('main-more', 'เพิ่มเติม',
-      h('label.field', h('span.lab', h('span', 'ชื่อคลิป')), h('input', { type: 'text', value: c.named ? c.name : '', placeholder: c.name, maxlength: 60, onchange: (e) => ed.main((w) => ({ arrange: setClipName(w.arrange, key, e.target.value) })) })),
       edge('start', 'จุดเริ่ม'), edge('end', 'จุดจบ'),
       first || !p.leftMark ? null : tick('เริ่มเป็นไฟล์ใหม่ที่คลิปนี้', p.leftMark.split, (on) => { ed.main((w) => ({ edit: C.setSplit(w.edit, p.leftMark.id, on, on ? p.leftMark.label || (c.named ? c.name : `ตอนที่ ${ed.program().parts.length + 1}`) : p.leftMark.label) })); ed.reinspect(); }),
       !first && p.leftMark?.split ? h('label.field', h('span.lab', h('span', 'ชื่อไฟล์ช่วงนี้')), h('input', { type: 'text', value: p.leftMark.label || '', onchange: (e) => ed.main((w) => ({ edit: C.setMarkLabel(w.edit, p.leftMark.id, e.target.value) })) })) : null));
@@ -222,6 +231,7 @@ function pictureClip(body, ed, c) {
   const { patch, range } = tools(ed, c.id);
   const place = (label, box) => h('button.chip', { type: 'button', onclick: () => { patch({ box }); ed.reinspect(); } }, label);
   clear(body, title(video ? 'วิดีโอซ้อน' : 'ภาพ', a?.name),
+    overlayName(ed, c, a),
     a ? null : relink(ed, c, video ? 'video/*,.mp4,.mov,.m4v,.webm' : 'image/*'),
     h('div.chips', place('เต็มจอ', { x: 0.5, y: 0.5, w: 1 }), place('ขวาบน', { x: 0.86, y: 0.14, w: 0.2 }), place('ขวาล่าง', { x: 0.75, y: 0.72, w: 0.42 }), place('ซ้ายล่าง', { x: 0.25, y: 0.72, w: 0.42 })),
     range('ขนาด', 0.03, 1.5, 0.005, c.box?.w ?? 0.5, pct, null, { wrap: (v) => ({ box: { w: v } }) }),
@@ -242,6 +252,7 @@ function audioClip(body, ed, c) {
   const { patch, range } = tools(ed, c.id);
   const D = ed.program().duration;
   clear(body, title('เสียง', a?.name),
+    overlayName(ed, c, a),
     a ? null : relink(ed, c, 'audio/*,.mp3,.m4a,.aac,.wav,.ogg,.opus,.flac'),
     range('ความดัง', 0, 2, 0.05, c.volume ?? 1, pct, 'volume', { reset: 1 }),
     section('เบาลงเมื่อมีคนพูด', segmented(c.duck || 'off', [['off', 'ไม่'], ['light', 'น้อย'], ['medium', 'กลาง'], ['strong', 'มาก']], (v) => { patch({ duck: v }); ed.reinspect(); }, 'เบาลงเมื่อมีคนพูด')),

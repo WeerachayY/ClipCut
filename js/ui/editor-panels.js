@@ -6,7 +6,8 @@ import { h, clear, icon, toast } from './dom.js';
 import { section, fold, segmented, slider, tick, choice } from './controls.js';
 import { detectors } from '../core/registry.js';
 import { formatTime, formatDuration, formatBytes } from '../core/time.js';
-import { TEXT_PRESETS } from '../core/compose.js';
+import { TEXT_PRESETS, clipName } from '../core/compose.js';
+import { CAPTION_LOOK } from '../core/captions.js';
 import { mapLines, proposeAnchors } from '../core/analysis.js';
 import { lineSpans, lineStates, rangeOfLines, quietestNear, pausesOf } from '../core/textedit.js';
 import { deleteRange, keepRange, piecesOf } from '../core/cuts.js';
@@ -15,9 +16,27 @@ import { isUntouched } from '../core/maintrack.js';
 import { newId } from '../core/id.js';
 import { TRANSCRIPT_EXT } from '../io/folder.js';
 
+/**
+ * Rebuild a panel only when what it shows changed. The editor calls update() for every percent of progress too,
+ * and a button replaced between press and release never gets its click.
+ */
+function whenChanged(facts, draw) {
+  let seen = null;
+  return () => {
+    const now = facts();
+    if (seen && now.every((v, i) => v === seen[i])) return;
+    seen = now;
+    draw();
+  };
+}
+/** The clips and which one is picked, as facts for whenChanged. */
+const clipFacts = (ed) => { const s = ed.selection(); return [ed.compose(), s?.type === 'clip' ? s.id : null]; };
+
 const addTile = (ic, label, hint, onclick) => h('button.add-tile', { type: 'button', onclick }, icon(ic, 20), h('strong', label), hint ? h('span', hint) : null);
+/** Some recording has not been listened to yet. */
+const waitingFor = (l) => !!l?.mute?.some((m) => m.why === 'wait');
 /** Not one of the files has anything to hear. */
-const soundless = (l) => !!l.mute?.length && l.mute.reduce((a, m) => a + m.end - m.start, 0) >= l.peaks.length / l.rate - 0.5;
+const soundless = (l) => !!l.mute?.length && !waitingFor(l) && l.mute.reduce((a, m) => a + m.end - m.start, 0) >= l.peaks.length / l.rate - 0.5;
 const head = (title, ...right) => h('header.panel-head', h('h2', title), right);
 
 /** Overlay or audio clips already on the timeline: click to pick. */
@@ -27,7 +46,7 @@ function clipRows(ed, kinds) {
   const picked = ed.selection();
   return h('ul.rows', list.map((c) => {
     const a = c.asset ? ed.assets.get(c.asset) : null;
-    const name = c.kind === 'text' ? String(c.text || '').split('\n')[0] : a?.name || 'หาไฟล์ไม่เจอ';
+    const name = clipName(c, a) || 'หาไฟล์ไม่เจอ';
     return h(`li${picked?.type === 'clip' && picked.id === c.id ? '.on' : ''}`, h('button.row', { type: 'button', onclick: () => { ed.select({ type: 'clip', id: c.id }); ed.seek(c.start + 0.01); } },
       icon({ text: 'text', image: 'image', video: 'film', audio: 'music' }[c.kind], 15), h('span.grow', name), h('span.num', formatTime(c.start, { short: true }))));
   }));
@@ -37,7 +56,17 @@ function clipRows(ed, kinds) {
 const media = {
   id: 'media', label: 'สื่อ', icon: 'media',
   mount(body, ed) {
-    function update() {
+    /** Media in the job's folder that is not used yet: one click to add it. */
+    function nearbyRows() {
+      const { nearby, videos } = ed.app.store.get();
+      const used = new Set([...videos.map((v) => `${v.name}|${v.size}`), ...ed.compose().clips.map((c) => ed.assets.get(c.asset)).filter(Boolean).map((a) => `${a.name}|${a.size ?? a.blob?.size}`)]);
+      const list = (nearby || []).filter((f) => !used.has(`${f.name}|${f.size}`));
+      if (!list.length) return null;
+      return section('อยู่ในโฟลเดอร์เดียวกัน', h('ul.rows.short', list.map((f) => h('li', h('div.row.static',
+        icon(/^image\//.test(f.type) ? 'image' : /^audio\//.test(f.type) ? 'music' : 'film', 15), h('span.grow', h('span.name', { title: f.name }, f.name)),
+        h('button.btn.sm', { type: 'button', 'aria-label': `เพิ่ม ${f.name}`, onclick: () => ed.addItems([{ file: f }]) }, 'เพิ่ม'))))));
+    }
+    const update = whenChanged(() => { const { videos, nearby, edit, arrange } = ed.app.store.get(); return [videos, nearby, edit, arrange, ...clipFacts(ed)]; }, () => {
       const st = ed.app.store.get();
       const { videos } = st;
       const free = isUntouched(ed.work());
@@ -50,15 +79,18 @@ const media = {
           h('button.tool.sm', { type: 'button', disabled: i === videos.length - 1, 'aria-label': `เลื่อน ${v.name} ลง`, onclick: () => ed.app.moveVideo(v.id, 1) }, icon('arrowDown', 14))) : null));
       clear(body,
         head('สื่อ'),
+        h('div.tiles.one', addTile('plus', 'เพิ่มไฟล์', ed.audioOnly ? 'mp3 m4a wav · บทพูด srt' : 'วิดีโอ · mp3 m4a wav · รูป · srt', () => ed.pickAny())),
+        h('p.hint', ed.audioOnly ? 'ไฟล์เสียงต่อท้ายให้ หรือลากมาวางระหว่างคลิป' : 'วิดีโอต่อท้ายให้ หรือลากมาวางระหว่างคลิปบน timeline'),
         ed.audioOnly ? null : h('div.tiles',
-          addTile('image', 'รูป / โลโก้', 'png, jpg', () => ed.pick('image')),
-          addTile('film', 'วิดีโอซ้อน', 'mp4, mov', () => ed.pick('video'))),
+          addTile('image', 'รูป / โลโก้', 'วางทับวิดีโอ', () => ed.pick('image')),
+          addTile('film', 'วิดีโอซ้อน', 'ภาพในภาพ', () => ed.pick('video'))),
         ed.audioOnly ? null : clipRows(ed, ['image', 'video']),
+        nearbyRows(),
         section(ed.audioOnly ? 'ไฟล์ของงานนี้' : 'วิดีโอหลัก',
           h('ul.rows', videos.map(file)),
           videos.length > 1 ? h('p.hint', free ? 'เรียงตามเวลาที่บันทึก' : 'สลับลำดับได้โดยลากคลิปบน timeline') : null,
           bad.length ? h('p.note.warn', `browser เล่นไฟล์นี้ไม่ได้: ${bad.map((v) => v.name).join(', ')}`) : null));
-    }
+    });
     update();
     return { update };
   },
@@ -88,7 +120,7 @@ const text = {
     clear(body, head('ข้อความ'),
       h('div.presets', TEXT_PRESETS.map((p) => presetTile(p, () => ed.addText(p.id)))),
       list);
-    const update = () => { const rows = clipRows(ed, ['text']); clear(list, rows ? section('บน timeline', rows) : null); };
+    const update = whenChanged(() => clipFacts(ed), () => { const rows = clipRows(ed, ['text']); clear(list, rows ? section('บน timeline', rows) : null); });
     update();
     return { update };
   },
@@ -103,7 +135,7 @@ const audio = {
       h('div.tiles.one', addTile('plus', 'เพลง / เสียงบรรยาย', 'mp3, m4a, wav', () => ed.pick('audio'))),
       h('p.hint', 'เพลงจะเบาลงเองตอนมีคนพูด'),
       list);
-    const update = () => { const rows = clipRows(ed, ['audio']); clear(list, rows ? section('บน timeline', rows) : null); };
+    const update = whenChanged(() => clipFacts(ed), () => { const rows = clipRows(ed, ['audio']); clear(list, rows ? section('บน timeline', rows) : null); });
     update();
     return { update };
   },
@@ -136,6 +168,7 @@ const silence = {
   mount(body, ed) {
     const { app } = ed;
     const box = h('div.stack');
+    let drawnLook = null;
     const D = ed.tl.duration;
     if (!pauseMode && !app.store.get().measuring) pauseMode = app.openSuggestions().length ? 'long' : 'short';
     pauseMode ||= 'long';
@@ -171,8 +204,12 @@ const silence = {
       const st = app.store.get();
       const list = found();
       ed.bands(list);
+      // built again only when it would look different: a button replaced under the mouse loses the click
+      const look = JSON.stringify([pauseMode, pauseMin, list.map((s) => [s.start, s.end]), !!st.measuring, st.detectorSettings, waitingFor(ed.layer()), !!st.analysis?.silence, list.length ? 0 : st.measuring?.ratio]);
+      if (look === drawnLook) return;
+      drawnLook = look;
       const total = list.reduce((a, s) => a + s.end - s.start, 0);
-      const waiting = pauseMode === 'long' ? !st.analysis?.silence && st.measuring : !ed.layer() && st.measuring;
+      const waiting = pauseMode === 'long' ? !st.analysis?.silence && st.measuring : (!ed.layer() || waitingFor(ed.layer())) && st.measuring && !list.length;
       const all = list.length ? h('button.btn.primary.wide', { type: 'button', onclick: () => cut(found()) }, icon('scissors', 16), `ตัดทั้งหมด ${list.length} ช่วง · ${formatDuration(total)}`) : null;
       clear(box, waiting ? progress('กำลังฟังทั้งไฟล์เพื่อหาช่วงเงียบ…') : pauseMode === 'long'
         ? [
@@ -190,6 +227,7 @@ const silence = {
     let timer = 0;
     const soon = () => { clearTimeout(timer); ed.bands(found()); timer = setTimeout(() => { if (!box.querySelector('input[type=range]:active')) update(); }, 200); };
     const refresh = () => {
+      drawnLook = null;
       clear(body, head('ตัดเงียบ'), segmented(pauseMode, [['long', 'ช่วงพักยาว'], ['short', 'เงียบสั้น ๆ']], (v) => { pauseMode = v; refresh(); }, 'ชนิดของช่วงเงียบ'), box);
       update();
     };
@@ -217,9 +255,12 @@ const words = {
     let proposals = null;
     let seen = null;
     const bar = h('div.words-bar');
-    const input = h('input', { type: 'file', accept: TRANSCRIPT_EXT.join(','), hidden: true, onchange: async (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) await app.setTranscript(f); } });
+    const input = h('input', { type: 'file', accept: TRANSCRIPT_EXT.join(','), hidden: true, onchange: async (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) await app.addTranscript(f); } });
+    const capBox = h('div.captions');
 
     const setAnchors = (list) => store.set({ anchors: list });
+    /** Pins other than the one on this line (a line is known by its recording and its time there). */
+    const others = (l) => store.get().anchors.filter((a) => a.tau !== l.tau || (a.file || '') !== (l.file || ''));
     const goLine = (i, play) => {
       const s = spans[i];
       const prog = ed.program();
@@ -243,13 +284,13 @@ const words = {
           cands.map((f) => h('button.btn.wide', { type: 'button', onclick: () => app.setTranscript(f) }, `ใช้ ${f.name}`)), input);
         return;
       }
-      lines = mapLines(t, st.anchors, st.anchorMode);
+      lines = mapLines(t, st.anchors, st.anchorMode, ed.tl);
       spans = lineSpans(lines, D);
       if (sel && Math.max(sel.a, sel.b) >= lines.length) sel = null;
       now = -1;
       const pin = (l) => {
         const g = Math.round(ed.source() * 10) / 10;
-        setAnchors([...store.get().anchors.filter((a) => a.tau !== l.tau), { id: newId('a'), tau: l.tau, g, lineIdx: l.idx }]);
+        setAnchors([...others(l), { id: newId('a'), tau: l.tau, g, lineIdx: l.idx, ...(l.file ? { file: l.file } : {}) }]);
         toast(`ปรับเวลาแล้ว: บรรทัดนี้เริ่มที่ ${formatTime(g)}`);
       };
       els = lines.map((l, i) => h('li.line', { dataset: { i } },
@@ -282,9 +323,27 @@ const words = {
         head('บทพูด', h('button.tool', { type: 'button', 'aria-pressed': String(syncing), 'aria-label': 'ปรับเวลาให้ตรงเสียง', 'data-tip-left': 'ปรับเวลาให้ตรงเสียง', onclick: () => { syncing = !syncing; proposals = null; build(); } }, icon('target', 17))),
         syncing ? syncBox(st) : null,
         last && last.g > D + 60 ? h('p.note.warn', 'บทพูดยาวกว่าวิดีโอ อาจเป็นคนละไฟล์กัน') : null,
+        ed.audioOnly ? null : capBox,
         bar, list,
-        h('div.line-foot', tick('เลื่อนตามเสียง', follow, (v) => { follow = v; }), h('button.link', { type: 'button', onclick: () => input.click() }, 'เปลี่ยนไฟล์'), h('button.link', { type: 'button', onclick: () => app.setTranscript(null) }, 'ไม่ใช้'), input));
+        h('div.line-foot', tick('เลื่อนตามเสียง', follow, (v) => { follow = v; }), h('button.link', { type: 'button', onclick: () => input.click() }, ed.tl.files.length > 1 ? 'เพิ่ม / เปลี่ยนไฟล์' : 'เปลี่ยนไฟล์'), h('button.link', { type: 'button', onclick: () => app.setTranscript(null) }, 'ไม่ใช้'), input));
+      drawCaptions();
       paint();
+    }
+
+    /** Captions on the picture: on or off, and how they look. */
+    let capSeen = null;
+    function drawCaptions() {
+      capSeen = ed.compose().captions || null;
+      const o = { ...CAPTION_LOOK, ...capSeen };
+      const set = (p, opt) => { ed.change((k) => ({ ...k, captions: { ...CAPTION_LOOK, ...k.captions, ...p } }), opt); capSeen = ed.compose().captions; };
+      const again = (p) => { set(p); drawCaptions(); };
+      clear(capBox, tick('แสดงซับบนภาพ', !!o.on, (v) => again({ on: v })),
+        o.on ? fold('cap-look', 'หน้าตาซับ',
+          slider({ label: 'ขนาด', min: 0.025, max: 0.1, step: 0.001, value: o.size, reset: CAPTION_LOOK.size, fmt: (v) => String(Math.round(v * 1000)), done: ed.endDrag, set: (v, opt) => set({ size: v }, opt) }),
+          slider({ label: 'สูงจากล่าง', min: 0.04, max: 0.92, step: 0.01, value: 1 - o.y, reset: 1 - CAPTION_LOOK.y, fmt: (v) => `${Math.round(v * 100)}%`, done: ed.endDrag, set: (v, opt) => set({ y: +(1 - v).toFixed(3) }, opt) }),
+          segmented(o.bg, [['box', 'พื้นดำ'], ['none', 'ตัวขอบดำ']], (v) => again({ bg: v }), 'พื้นหลังของซับ'),
+          lines.some((l) => l.speaker) ? tick('ใส่ชื่อผู้พูด', !!o.speakers, (v) => again({ speakers: v })) : null,
+          h('p.hint', 'ต้องส่งออกแบบ “ตัดเป๊ะ” ถ้าอยากได้ไฟล์ .srt แยก ไม่ต้องเปิดอันนี้')) : null);
     }
 
     /** Matching the transcript's clock to the sound: pins, and a guess from where sound comes back. */
@@ -297,9 +356,9 @@ const words = {
         anchors.length ? h('ul.rows', anchors.map((a) => h('li', h('div.row.static', h('span.num.grow', `${formatTime(a.tau)} → ${formatTime(a.g, { decimals: 1 })}`), h('span.num', shift(a.g - a.tau)),
           h('button.tool.sm', { type: 'button', 'aria-label': 'ลบหมุด', onclick: () => setAnchors(store.get().anchors.filter((x) => x.id !== a.id)) }, icon('x', 14)))))) : null,
         anchors.length > 1 ? choice({ label: 'ระหว่างหมุด', value: st.anchorMode, options: [['linear', 'ไล่เวลาทีละน้อย'], ['step', 'กระโดดที่หมุด (หยุดบันทึกแล้วเริ่มใหม่)']], set: (v) => store.set({ anchorMode: v }) }) : null,
-        sil ? h('button.btn.sm', { type: 'button', onclick: () => { proposals = proposeAnchors({ transcript: st.transcript, anchors: st.anchors, anchorMode: st.anchorMode, silence: sil }); build(); } }, 'เดาจากจุดที่เสียงกลับมา') : null,
+        sil ? h('button.btn.sm', { type: 'button', onclick: () => { proposals = proposeAnchors({ transcript: st.transcript, anchors: st.anchors, anchorMode: st.anchorMode, silence: sil, timeline: ed.tl }); build(); } }, 'เดาจากจุดที่เสียงกลับมา') : null,
         proposals ? (proposals.length ? h('ul.rows', proposals.map((p) => h('li', h('div.row.static', h('span.num.grow', `${formatTime(p.tau)} → ${formatTime(p.g, { decimals: 1 })}`), h('span.num', shift(p.shift)),
-          h('button.btn.sm', { type: 'button', onclick: () => { proposals = proposals.filter((x) => x !== p); setAnchors([...store.get().anchors.filter((a) => a.tau !== p.tau), { id: newId('a'), tau: p.tau, g: p.g, lineIdx: p.lineIdx }]); } }, 'ใช้')))))
+          h('button.btn.sm', { type: 'button', onclick: () => { proposals = proposals.filter((x) => x !== p); setAnchors([...others(p), { id: newId('a'), tau: p.tau, g: p.g, lineIdx: p.lineIdx, ...(p.file ? { file: p.file } : {}) }]); } }, 'ใช้')))))
           : h('p.hint', 'ไม่พบจุดที่จับคู่ได้ชัดเจน')) : null);
     }
 
@@ -345,7 +404,9 @@ const words = {
       update() {
         const st = store.get();
         const next = [st.transcript, st.anchors, st.anchorMode, st.transcriptCandidates];
-        if (next.some((v, i) => v !== seen[i])) build(); else paint();
+        if (next.some((v, i) => v !== seen[i])) { build(); return; }
+        if ((ed.compose().captions || null) !== capSeen) drawCaptions();
+        paint();
       },
       time() {
         if (!els.length) return;

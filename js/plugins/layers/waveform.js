@@ -55,4 +55,26 @@ export default {
     }
     return { rate: RATE, peaks: toBytes(all), mute };
   },
+  /** Files are measured one by one. list[i] = result for files[i], or null while it is still to come. */
+  join(list, files, duration) {
+    const n = Math.ceil(duration * RATE);
+    const mute = files.flatMap((f, i) => (list[i] ? (list[i].mute || []).map((m) => ({ start: f.start + m.start, end: Math.min(f.end, f.start + m.end), why: m.why })) : [{ start: f.start, end: f.end, why: 'wait' }]));
+    if (files.length === 1 && list[0]?.peaks.length === n) return { rate: RATE, peaks: list[0].peaks, mute };
+    const peaks = new Uint8Array(n);
+    files.forEach((f, i) => {
+      const at = Math.round(f.start * RATE);
+      if (list[i] && at < n) peaks.set(list[i].peaks.subarray(0, Math.min(list[i].peaks.length, Math.round(f.duration * RATE), n - at)), at);
+    });
+    return { rate: RATE, peaks, mute };
+  },
+  /** The other way round, for a joined layer that was kept with the job. null = that file was not measured. */
+  split(layer, file) {
+    const mine = (layer.mute || []).filter((m) => m.start < file.end - 0.01 && m.end > file.start + 0.01);
+    if (mine.some((m) => m.why === 'wait')) return null;
+    const at = Math.round(file.start * RATE);
+    return {
+      rate: RATE, peaks: file.start === 0 && file.end >= layer.peaks.length / RATE - 0.01 ? layer.peaks : layer.peaks.slice(at, at + Math.ceil(file.duration * RATE)),
+      mute: mine.map((m) => ({ start: Math.max(0, m.start - file.start), end: Math.min(file.duration, m.end - file.start), why: m.why })),
+    };
+  },
 };

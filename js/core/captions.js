@@ -82,6 +82,27 @@ export function partCues(part, spans, { speakers = true, maxChars = 84 } = {}) {
   return cues.filter((c) => c.end - c.start >= 0.2);
 }
 
+/** How captions on the picture look until changed. */
+export const CAPTION_LOOK = { size: 0.05, y: 0.9, bg: 'box', speakers: false };
+
+/**
+ * The transcript as text on the picture: ordinary text clips (core/compose.js) on the program clock, made fresh
+ * from the lines every time, so they follow every cut. They are never stored.
+ * @param {object|null} look  compose.captions: {on, ...CAPTION_LOOK}
+ */
+export function captionClips(look, program, spans) {
+  if (!look?.on || !spans.length) return [];
+  const o = { ...CAPTION_LOOK, ...look };
+  const style = {
+    font: 'Plex Thai', weight: 600, size: o.size, color: '#FFFFFF', align: 'center',
+    ...(o.bg === 'box' ? { bg: 'box', bgColor: 'rgba(0,0,0,0.62)' } : { bg: 'none', stroke: '#000000', strokeWidth: 0.12, shadow: true }),
+  };
+  return program.parts.flatMap((part) => partCues(part, spans, { speakers: o.speakers }).map((c, i) => ({
+    id: `caption:${part.index}:${i}`, track: 'captions', kind: 'text', start: part.start + c.start, duration: c.end - c.start,
+    text: c.text, style, box: { x: 0.5, y: o.y, w: 0.94 }, anim: { in: 'none', out: 'none', dur: 0 },
+  })));
+}
+
 const srtTime = (t) => {
   const ms = Math.max(0, Math.round(t * 1000));
   const p = (n, w = 2) => String(n).padStart(w, '0');

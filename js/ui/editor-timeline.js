@@ -7,6 +7,7 @@ import { formatTime, formatDuration } from '../core/time.js';
 import { tracksOf } from '../core/compose.js';
 import { speedLabel, isNormal } from '../core/speed.js';
 import { quietOf } from '../core/textedit.js';
+import { clipName } from '../core/compose.js';
 
 const RULER = 26;
 const TRACK = 30;
@@ -69,7 +70,9 @@ export class EditorTimeline {
    * @param {(key, side, T, done:boolean)=>void} cb.onTrimMain   preview while dragging, applied when done
    * @param {(key, beforeKey:string|null)=>void} cb.onReorder
    * @param {()=>void} cb.onMute
-   * @param {(files:File[], T:number)=>void} cb.onDropFiles
+   * @param {(dataTransfer, at:{T:number, zone:'over'|'main'|'under', before:string|null})=>void} cb.onDropFiles
+   * @param {(sel, name:string)=>void} cb.onRename     name typed on the timeline ('' = back to its own)
+   * @param {(id)=>void} cb.onEditText                double click on a text clip
    */
   constructor(cb) {
     this.cb = cb;
@@ -99,16 +102,37 @@ export class EditorTimeline {
       e.preventDefault();
       this.setZoom(this.zoom * (e.deltaY < 0 ? 1.3 : 1 / 1.3), { t: this.#timeAt(e.clientX), clientX: e.clientX });
     }, { passive: false });
+    this.inner.addEventListener('dblclick', (e) => this.#double(e));
     this.scroll.addEventListener('scroll', () => { this.heads.scrollTop = this.scroll.scrollTop; this.redrawSoon(); });
-    this.el.addEventListener('dragover', (e) => { if (e.dataTransfer?.types?.includes('Files')) { e.preventDefault(); e.stopPropagation(); this.el.classList.add('drop'); } });
-    this.el.addEventListener('dragleave', () => this.el.classList.remove('drop'));
-    this.el.addEventListener('drop', (e) => {
-      if (!e.dataTransfer?.files?.length) return;
+    const files = (e) => e.dataTransfer?.types?.includes('Files');
+    this.el.addEventListener('dragover', (e) => {
+      if (!files(e) || !this.data) return;
       e.preventDefault();
       e.stopPropagation();
-      this.el.classList.remove('drop');
-      this.cb.onDropFiles([...e.dataTransfer.files], this.#timeAt(e.clientX));
+      this.el.classList.add('drop');
+      this.dropAt = this.#dropPlace(e);
+      this.redrawSoon();
     });
+    const over = () => { this.el.classList.remove('drop'); this.dropAt = null; this.redrawSoon(); };
+    this.el.addEventListener('dragleave', (e) => { if (!this.el.contains(e.relatedTarget)) over(); });
+    this.el.addEventListener('drop', (e) => {
+      if (!files(e) || !this.data) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const at = this.#dropPlace(e);
+      over();
+      this.cb.onDropFiles(e.dataTransfer, at);
+    });
+  }
+
+  /** Where files dropped here go: above the main track, on it (in front of which clip), or below. */
+  #dropPlace(e) {
+    const T = this.#timeAt(e.clientX);
+    const y = e.clientY - this.inner.getBoundingClientRect().top;
+    const main = this.rows.find((r) => r.type === 'main');
+    const zone = y < main.y - GAP / 2 ? 'over' : y > main.y + main.h + NOTCH ? 'under' : 'main';
+    const next = this.groups.find((g) => T < (g.start + g.end) / 2) || null;
+    return { T, zone, before: next ? next.key : null, line: next ? next.start : this.data.program.duration };
   }
 
   /**
@@ -127,7 +151,10 @@ export class EditorTimeline {
    */
   set(d) {
     if (d.frames !== this.data?.frames) { this.unFrames?.(); this.unFrames = d.frames?.onFrame(() => this.redrawSoon()); }
+    const scale = this.data ? this.pps : null;
     this.data = d;
+    // zoomed in: another length leaves the clips the size they are; showing everything: everything stays in view
+    if (scale && this.zoom > 1.001 && !this.drag) this.zoom = Math.max(1, Math.min(this.maxZoom, scale / this.fitPps));
     const byKey = new Map(d.clips.map((c) => [c.key, c]));
     this.groups = [];
     for (const p of d.program.parts) {
@@ -137,6 +164,7 @@ export class EditorTimeline {
       }
     }
     this.#layout();
+    if (scale && Math.abs(scale - this.pps) > 1e-6 && !this.drag) this.setTime(this.T); else this.#placeHead();
     this.redrawSoon();
   }
 
@@ -163,7 +191,7 @@ export class EditorTimeline {
     const under = tracksOf(d.compose, 'audio');
     const vh = this.scroll.clientHeight || 220;
     const free = vh - RULER - 18 - (over.length + under.length) * (TRACK + GAP) - NAME - this.filmH - NOTCH;
-    const deaf = d.layer?.mute?.length && d.program.parts.every((p) => p.segments.every((s) => muteAt(d.layer, s.srcStart)));
+    const deaf = d.layer?.mute?.length && d.program.parts.every((p) => p.segments.every((s) => ['none', 'silent'].includes(muteAt(d.layer, s.srcStart)?.why)));
     this.wave = deaf && this.filmH ? WAVE.none : Math.max(WAVE.min, Math.min(WAVE.max, free));
     over.forEach((t) => add({ type: 'track', lane: 'overlay', id: t.id, h: TRACK }));
     add({ type: 'main', h: NAME + this.filmH + this.wave }, NOTCH);
@@ -283,7 +311,8 @@ export class EditorTimeline {
     this.inner.style.cursor = notch ? 'pointer' : edge ? 'ew-resize' : c || (g && this.groups.length > 1) ? 'grab' : p.inRuler ? 'col-resize' : 'default';
     const hot = notch?.id || null;
     if (hot !== this.hot) { this.hot = hot; this.redrawSoon(); }
-    this.#tip(notch ? `ตัดออก ${formatDuration(notch.end - notch.start)} · คลิกเพื่อดูหรือนำกลับมา` : null, notch ? notch.T : 0, p.y + 14);
+    const strip = g?.key && !edge && p.y < p.row.y + NAME;
+    this.#tip(notch ? `ตัดออก ${formatDuration(notch.end - notch.start)} · คลิกเพื่อดูหรือนำกลับมา` : strip ? 'ดับเบิลคลิกเพื่อตั้งชื่อ' : null, notch ? notch.T : p.T, notch ? p.y + 14 : p.y - 34);
   }
 
   #tip(text, T = 0, y = 0) {
@@ -315,6 +344,57 @@ export class EditorTimeline {
   #showGuide(t) {
     this.guide.classList.toggle('on', t != null);
     if (t != null) this.guide.style.transform = `translateX(${this.#x(t)}px)`;
+  }
+
+  // ---------- names ----------
+  /** Double click: on a main clip's name strip or an overlay/sound clip to name it, on a text clip to write in it. */
+  #double(e) {
+    if (!this.data) return;
+    const p = this.#at(e);
+    const c = this.#clipAt(p.row, p.T);
+    if (c) { if (c.kind === 'text') this.cb.onEditText(c.id); else this.rename({ type: 'clip', id: c.id }); return; }
+    const g = this.#groupAt(p.row, p.T);
+    if (g?.key && p.y < p.row.y + NAME + 4) this.rename({ type: 'piece', key: g.key });
+  }
+
+  /** Type a name right on the clip. */
+  rename(sel) {
+    const d = this.data;
+    const main = this.rows.find((r) => r.type === 'main');
+    let a; let b; let y; let value; let hint;
+    if (sel.type === 'piece') {
+      const g = this.groups.find((x) => x.key === sel.key);
+      if (!g) return;
+      [a, b, y] = [g.start, g.end, main.y - 4];
+      value = g.clip?.named ? g.clip.name : '';
+      hint = g.clip?.name || '';
+    } else {
+      const c = d.compose.clips.find((x) => x.id === sel.id);
+      if (!c || c.kind === 'text') return;
+      [a, b, y] = [c.start, c.start + c.duration, this.rows.find((r) => r.id === c.track).y + 2];
+      value = c.name || '';
+      hint = d.assets.get(c.asset)?.name || 'ชื่อ';
+    }
+    this.closeName?.(true);
+    const sl = this.scroll.scrollLeft;
+    const vw = this.scroll.clientWidth;
+    const input = h('input.tl-name', { type: 'text', value, placeholder: hint, maxlength: 60, 'aria-label': 'ชื่อคลิป', spellcheck: 'false' });
+    const w = Math.max(170, Math.min(320, (b - a) * this.pps));
+    const x = Math.max(sl + 4, Math.min(sl + vw - w - 4, this.#x(a)));
+    Object.assign(input.style, { width: `${w}px`, transform: `translate(${Math.round(x)}px, ${Math.round(y)}px)` });
+    let done = false;
+    const finish = (ok) => { if (done) return; done = true; this.closeName = null; input.remove(); if (ok && input.value.trim() !== value) this.cb.onRename(sel, input.value); };
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter' && !e.isComposing) finish(true);
+      if (e.key === 'Escape') finish(false);
+    });
+    for (const n of ['pointerdown', 'dblclick']) input.addEventListener(n, (e) => e.stopPropagation());
+    input.addEventListener('blur', () => finish(true));
+    this.closeName = finish;
+    this.inner.append(input);
+    input.focus({ preventScroll: true });
+    input.select();
   }
 
   // ---------- dragging ----------
@@ -461,7 +541,7 @@ export class EditorTimeline {
     this.colors = {
       bg: v('--bg'), panel: v('--panel'), raised: v('--raised'), rule: v('--rule'), ink: v('--ink'), ink2: v('--ink-2'), ink3: v('--ink-3'),
       accent: v('--accent'), wave: v('--wave'), waveTop: v('--wave-top'), waveBg: v('--wave-bg'), quiet: v('--wave-quiet'), warn: v('--warn'), speed: v('--speed'),
-      strip: v('--clip-strip'), text: v('--clip-text'), image: v('--clip-pic'), video: v('--clip-pic'), audio: v('--clip-audio'), font: v('--font'), mono: v('--mono'),
+      strip: v('--clip-strip'), offStrip: v('--clip-off'), offVeil: v('--clip-veil'), text: v('--clip-text'), image: v('--clip-pic'), video: v('--clip-pic'), audio: v('--clip-audio'), font: v('--font'), mono: v('--mono'),
     };
     return this.colors;
   }
@@ -489,6 +569,15 @@ export class EditorTimeline {
     g.textAlign = 'left';
 
     for (const r of this.rows) if (r.type === 'main') this.#main(v, r); else this.#trackRow(v, r);
+    // files being dragged in: where they would go
+    if (this.dropAt) {
+      const m = this.rows.find((x) => x.type === 'main');
+      const { zone, line, T } = this.dropAt;
+      g.fillStyle = '#fff';
+      if (zone === 'over') g.fillRect(v.X(T) - 1, RULER, 2, m.y - RULER - 4);
+      else if (zone === 'under') g.fillRect(v.X(T) - 1, m.y + m.h + 4, 2, H - m.y - m.h - 4);
+      else { const x = Math.min(vw - 5, Math.max(1, v.X(line) - 1)); rounded(g, x, m.y - 6, 4, m.h + 12, 2); g.fill(); }
+    }
     // where a new output file starts, across every row
     for (const p of d.program.parts.slice(1)) {
       const x = Math.round(v.X(p.start));
@@ -639,7 +728,7 @@ export class EditorTimeline {
     };
     if (!L?.peaks) { if (this.data.sound) say(this.data.sound); return; }
     const mute = muteAt(L, gr.segs[0].srcStart);
-    if (mute) { say(mute.why === 'none' ? 'ไฟล์นี้ไม่มีเสียง' : 'แทร็กเสียงของไฟล์นี้ว่างเปล่า'); return; }
+    if (mute) { say({ none: 'ไฟล์นี้ไม่มีเสียง', silent: 'แทร็กเสียงของไฟล์นี้ว่างเปล่า', fail: 'อ่านเสียงในไฟล์นี้ไม่ได้ ลองกด ⋯ แล้วเลือก “ฟังเสียงในไฟล์ใหม่”' }[mute.why] || this.data.sound || 'รอฟังเสียง…'); return; }
 
     const mid = top + wh / 2;
     const half = wh / 2 - 4;
@@ -730,20 +819,28 @@ export class EditorTimeline {
       for (let px = Math.max(0, x); px <= Math.min(vw, x + w); px += 2) g.lineTo(px, yOf(loc(t0 + px / this.pps).speed));
       g.stroke();
     }
-    // name and length
-    g.fillStyle = C.strip;
+    // left out of the result: dark and grey, still readable
+    const off = !!gr.clip?.off;
+    if (off) { g.fillStyle = C.offVeil; g.fillRect(x, r.y + NAME, w, r.h - NAME); }
+    // number, name, length: what matters most stays when there is little room
+    g.fillStyle = off ? C.offStrip : C.strip;
     g.fillRect(x, r.y, w, NAME);
     const room = Math.min(xb, vw) - Math.max(xa, 0) - 20;
-    if (room > 30) {
+    if (room > 8) {
       g.font = `400 11px ${C.font}`;
+      const width = (t) => g.measureText(t).width;
+      const fit = (t, max) => { if (width(t) <= max) return t; const cs = [...t]; while (cs.length && width(`${cs.join('')}…`) > max) cs.pop(); return cs.length > 1 ? `${cs.join('')}…` : ''; };
+      const no = gr.clip && d.clips.length > 1 ? String(gr.clip.number) : '';
+      const lead = [no, off ? 'ไม่เอา' : fast ? speedLabel(sp) : ''].filter(Boolean).join('  ');
       const name = gr.clip?.named ? gr.clip.name : (gr.segs[0].fileName || '').replace(/\.[^.]+$/, '');
-      const parts = [fast ? speedLabel(sp) : null, name, formatDuration(gr.end - gr.start)].filter(Boolean);
-      // whatever fits: the name goes first when there is little room, then the length
-      while (parts.length > 1 && g.measureText(parts.join('   ')).width > room) parts.splice(parts.length > 2 ? 1 : fast ? 1 : 0, 1);
-      if (g.measureText(parts.join('   ')).width <= room) {
-        g.fillStyle = fast ? C.speed : 'rgba(255,255,255,.86)';
-        g.fillText(parts.join('   '), Math.max(xa, 0) + 11, r.y + NAME / 2 + 1.5);
-      }
+      const len = formatDuration(gr.end - gr.start);
+      const left = room - (lead ? width(lead) + 10 : 0);
+      const long = width(name) + 10 + width(len) <= left;
+      let tx = Math.max(xa, 0) + 11;
+      const ty = r.y + NAME / 2 + 1.5;
+      const put = (t, colour, font = '400') => { if (!t) return; g.font = `${font} 11px ${C.font}`; g.fillStyle = colour; g.fillText(t, tx, ty); tx += width(t) + 10; };
+      if (!lead || width(lead) <= room) put(lead, off ? C.ink2 : fast ? C.speed : 'rgba(255,255,255,.62)');
+      if (left > 24) { put(long ? name : fit(name, left), off ? C.ink2 : '#fff', gr.clip?.named ? '600' : '400'); if (long) put(len, off ? C.ink3 : 'rgba(255,255,255,.62)'); }
     }
     g.restore();
   }
@@ -810,7 +907,7 @@ export class EditorTimeline {
       g.fillStyle = 'rgba(6,8,14,.4)';
       if (c.fadeIn > 0) { g.beginPath(); g.moveTo(xa, r.y); g.lineTo(xa + c.fadeIn * this.pps, r.y); g.lineTo(xa, r.y + r.h); g.fill(); }
       if (c.fadeOut > 0) { g.beginPath(); g.moveTo(xb, r.y); g.lineTo(xb - c.fadeOut * this.pps, r.y); g.lineTo(xb, r.y + r.h); g.fill(); }
-      const name = c.kind === 'text' ? String(c.text || '').split('\n')[0] : a ? a.name : `${KIND_LABEL[c.kind]} (หาไฟล์ไม่เจอ)`;
+      const name = a || c.kind === 'text' ? clipName(c, a) : `${c.name || KIND_LABEL[c.kind]} (หาไฟล์ไม่เจอ)`;
       g.fillStyle = '#fff';
       g.font = `500 11.5px ${C.font}`;
       g.fillText(name, tx, r.y + r.h / 2 + 0.5);

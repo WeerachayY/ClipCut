@@ -35,6 +35,7 @@ export class ProgramPlayer extends EventTarget {
     this.playing = false;
     this.cur = null;     // {k: index into this.segs}
     this.segs = [];
+    this.skip = new Set(); // piece keys that playing jumps over (looking at them is still possible)
     this.hits = [];
     this.clipEls = new Map(); // clip id -> {el, asset}
     this.images = new Map();  // asset id -> HTMLImageElement
@@ -67,7 +68,9 @@ export class ProgramPlayer extends EventTarget {
 
   get duration() { return this.program.duration; }
 
-  setProgram(program) {
+  /** `skip`: keys of main clips left out of the result. */
+  setProgram(program, skip = new Set()) {
+    this.skip = skip;
     const was = this.playing;
     if (was) this.#halt();
     this.program = program;
@@ -225,10 +228,13 @@ export class ProgramPlayer extends EventTarget {
     const el = this.mains[seg.fileIndex];
     const src = seg.srcStart + (el.currentTime - seg.inpoint);
     if (src >= seg.srcEnd - 1e-3 || el.ended) {
-      const next = this.segs[this.cur.k + 1];
-      if (!next) { this.#halt(); this.T = this.program.duration; this.draw(); this.#emit('time', { t: this.T }); this.#emit('state'); return; }
+      // on to the next clip that is in the result
+      let n = this.cur.k + 1;
+      while (this.segs[n] && this.skip.has(this.segs[n].pieceKey) && this.segs[n].pieceKey !== seg.pieceKey) n++;
+      const next = this.segs[n];
+      if (!next) { this.#halt(); this.T = n > this.cur.k + 1 ? seg.progStart + seg.duration - 1e-3 : this.program.duration; this.draw(); this.#emit('time', { t: this.T }); this.#emit('state'); return; }
       if (next.fileIndex === seg.fileIndex && Math.abs(next.inpoint - el.currentTime) < 0.06 && !el.ended) {
-        this.cur = { k: this.cur.k + 1 }; // carries straight on (only the speed changes)
+        this.cur = { k: n }; // carries straight on (only the speed changes)
       } else {
         this.#enter(next.progStart);
         this.main?.play().catch(() => {});

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as C from '../js/core/cuts.js';
 import * as M from '../js/core/maintrack.js';
-import { emptyArrange, setClipOn, moveClip as moveInList } from '../js/core/arrange.js';
+import { emptyArrange, setClipOn, setClipName, moveClip as moveInList } from '../js/core/arrange.js';
 import { emptyCompose, addClip, setSpeed, textClipFromPreset } from '../js/core/compose.js';
 import { sliceSpeed, speedAt, speedMap, curvePoints } from '../js/core/speed.js';
 import { pausesOf } from '../js/core/textedit.js';
@@ -127,16 +127,90 @@ test('split keeps the speed curve; joined pieces keep the clip they came from', 
   assert.equal(M.mainClips(t.work, D)[0].name, 'ช่วงแรก');
 });
 
-test('export every clip as its own file: unticked clips drop out, the clock stays', () => {
+test('clips marked "ไม่เอา": on the timeline, gone from the export (one file or one per clip), text moves along', () => {
   const { e, ids } = cuts(20, 40);
   let w = work(e);
-  w = { ...w, arrange: setClipOn({ ...w.arrange, mode: 'clips' }, ids[0], false) };
-  const { plan, program } = M.buildWork(w, tl, { separate: true });
-  assert.deepEqual(program.parts.map((p) => [p.index, p.start, p.duration]), [[0, 0, 20], [1, 40, 60]]);
-  assert.deepEqual(plan.parts.map((p) => [p.index, p.duration]), [[0, 20], [1, 60]]);
+  const t = addClip(w.compose, { kind: 'text', start: 50, duration: 3, text: 'x' });
+  w = { ...w, compose: t.compose, arrange: setClipName(setClipOn(w.arrange, ids[0], false), ids[0], 'คำหยาบ') };
+  assert.equal(M.buildWork(w, tl).program.duration, 100, 'the timeline keeps it');
+  assert.deepEqual(M.mainClips(w, D).map((c) => [c.number, c.off]), [[1, false], [2, true], [3, false]]);
+  const { work: out, skipped } = M.dropSkipped(w, tl);
+  assert.deepEqual(skipped.map((k) => [k.name, k.start, k.end]), [['คำหยาบ', 20, 40]]);
+  assert.equal(M.buildWork(out, tl).program.duration, 80);
+  assert.equal(out.compose.clips[0].start, 30);
+  const { program, plan } = M.buildWork(out, tl, { separate: true });
+  assert.deepEqual(program.parts.map((p) => [p.index, p.label, p.start, p.duration]), [[0, 'คลิป 1', 0, 20], [1, 'คลิป 3', 20, 60]], 'numbers as on the timeline');
   assert.equal(plan.keptDuration, 80);
-  // the timeline itself still has all three
-  assert.equal(M.buildWork(w, tl).program.duration, 100);
+  // both halves of a skipped clip stay skipped
+  const cut = M.settleMain(w, { edit: C.addMark(w.edit, 30, D).edit }, { timeline: tl }).work;
+  assert.deepEqual(M.mainClips(cut, D).map((c) => c.off), [false, true, true, false]);
+  assert.equal(M.dropSkipped(work(e), tl).work.edit, e, 'nothing marked: nothing changes');
+});
+
+test('recordings added later: a clip of their own where they were put, everything else follows', () => {
+  const file = (id, duration) => ({ id, name: `${id}.mp4`, size: 1, duration });
+  const from = new Timeline([file('a', 100)]);
+  const to = new Timeline([file('a', 100), file('b', 10), file('c', 5)]);
+  let e = C.addMark(C.emptyEdit(), 40, 100).edit;
+  const second = C.piecesOf(e, 100)[1].key;
+  let w = work(e);
+  let c = addClip(w.compose, { kind: 'text', start: 50, duration: 2, text: 'x' }).compose;
+  c = addClip(c, { kind: 'audio', asset: 'm', start: 0, duration: 100, offset: 0 }).compose; // music to the end
+  w = { ...w, compose: c };
+  // in front of the second clip
+  let r = M.insertFiles(w, { from, to, beforeKey: second, at: 60 });
+  assert.deepEqual(M.mainClips(r.work, 115).map((x) => [x.start, x.end]), [[0, 40], [100, 110], [110, 115], [40, 100]]);
+  assert.deepEqual([r.program.duration, r.at, r.keys.length], [115, 75, 2]);
+  assert.deepEqual(r.work.compose.clips.map((k) => [k.start, k.duration]), [[65, 2], [0, 115]]);
+  // at the end, also when the clips are in another order, and when the last one was cut out
+  const turned = { ...w, arrange: M.moveClipBefore(w, second, C.START, 100) };
+  assert.deepEqual(M.mainClips(M.insertFiles(turned, { from, to }).work, 115).map((x) => x.start), [40, 0, 100, 110]);
+  const gone = { ...w, edit: M.removePiece(w.edit, second) };
+  assert.deepEqual(M.mainClips(M.insertFiles(gone, { from, to }).work, 115).map((x) => [x.start, x.end]), [[0, 40], [100, 110], [110, 115]]);
+  // cutting the new clip works like any other
+  const next = M.settleMain(r.work, { edit: C.addMark(r.work.edit, 105, 115).edit }, { timeline: to }).work;
+  assert.equal(M.mainClips(next, 115).length, 5);
+});
+
+test('transcript lines that belong to one recording follow it', async () => {
+  const { mapLines, bindLines, mergeTranscript, fileKeyOf } = await import('../js/core/analysis.js');
+  const file = (id, duration) => ({ id, name: `${id}.mp4`, size: 1, duration });
+  const one = new Timeline([file('a', 60)]);
+  const two = new Timeline([file('a', 60), file('b', 30)]);
+  const cur = { fileName: 'a.srt', lines: [{ tau: 5, text: 'หนึ่ง', idx: 0 }, { tau: 70, text: 'เกิน', idx: 1 }] };
+  const b = bindLines(cur, [{ id: 'p', tau: 5, g: 6 }], one.files[0]);
+  assert.deepEqual(mapLines(b.transcript, b.anchors, 'linear', two).map((l) => [l.text, l.g]), [['หนึ่ง', 6]], 'not over the next recording');
+  const m = mergeTranscript(b.transcript, { fileName: 'b.srt', lines: [{ tau: 2, tauEnd: 4, text: 'สอง', idx: 0 }] }, two.files[1], { anchors: b.anchors, mode: 'linear', timeline: two });
+  assert.deepEqual(mapLines(m.transcript, m.anchors, 'linear', two).map((l) => [l.text, l.g, l.gEnd]), [['หนึ่ง', 6, undefined], ['สอง', 62, 64]]);
+  assert.equal(m.transcript.fileName, 'a.srt + b.srt');
+  assert.deepEqual(mapLines(m.transcript, m.anchors, 'linear', one).map((l) => l.text), ['หนึ่ง'], 'the second recording taken away');
+  // the same file again replaces its lines only
+  const again = mergeTranscript(m.transcript, { fileName: 'b2.srt', lines: [{ tau: 1, text: 'ใหม่', idx: 0 }] }, two.files[1], { anchors: [], mode: 'linear', timeline: two });
+  assert.deepEqual(again.transcript.lines.map((l) => [l.text, l.idx, l.file]), [['หนึ่ง', 0, fileKeyOf(two.files[0])], ['เกิน', 1, fileKeyOf(two.files[0])], ['ใหม่', 2, fileKeyOf(two.files[1])]]);
+});
+
+test('captions on the picture come from the lines and follow the cuts', async () => {
+  const { captionClips } = await import('../js/core/captions.js');
+  const e = M.removePiece(C.deleteRange(C.emptyEdit(), 10, 20, D).edit, '-');
+  const { program } = M.buildWork(work(e), tl);
+  const spans = [{ start: 2, end: 5, text: 'ก' }, { start: 12, end: 15, text: 'ถูกตัด' }, { start: 25, end: 28, text: 'ข', speaker: 'สมชาย' }];
+  assert.deepEqual(captionClips({ on: true }, program, spans).map((c) => [c.kind, c.text, c.start]), [['text', 'ก', 2], ['text', 'ข', 15]]);
+  assert.equal(captionClips({ on: true, speakers: true }, program, spans)[1].text, 'สมชาย: ข');
+  assert.deepEqual(captionClips({ on: false }, program, spans), []);
+});
+
+test('waveform kept per recording: joined for the timeline, split again, "wait" while one is still to come', async () => {
+  const { default: wave } = await import('../js/plugins/layers/waveform.js');
+  const two = new Timeline([{ id: 'a', name: 'a.mp4', duration: 2 }, { id: 'b', name: 'b.mp4', duration: 1 }]);
+  const a = { rate: 1000, peaks: new Uint8Array(2000).fill(9), mute: [] };
+  const b = { rate: 1000, peaks: new Uint8Array(1000), mute: [{ start: 0, end: 1, why: 'none' }] };
+  const half = wave.join([a, null], two.files, 3);
+  assert.deepEqual(half.mute, [{ start: 2, end: 3, why: 'wait' }]);
+  assert.equal(wave.split(half, two.files[1]), null);
+  const all = wave.join([a, b], two.files, 3);
+  assert.deepEqual([all.peaks.length, all.peaks[1999], all.peaks[2000], all.mute[0].why], [3000, 9, 0, 'none']);
+  const back = wave.split(all, two.files[1]);
+  assert.deepEqual([back.peaks.length, back.mute], [1000, [{ start: 0, end: 1, why: 'none' }]]);
 });
 
 test('new files at a cut point also after reordering', () => {

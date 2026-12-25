@@ -4,7 +4,7 @@ export default {
   id: 'audio-exact',
   media: 'audio',
   render: 'audio',
-  handles: ['audio', 'speed', 'visual'],
+  handles: ['audio', 'speed', 'visual', 'mixed'],
   label: 'ตัดเป๊ะ',
   description: 'ตรงทุก sample ใส่เพลงและความเร็วได้ เข้ารหัสใหม่',
   speed: 'slow',

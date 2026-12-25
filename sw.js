@@ -5,7 +5,7 @@
 // files of two releases breaks in odd ways (buttons that do nothing, missing styles).
 // Vendored libraries (ffmpeg core): cache-first, a given path never changes.
 // VERSION must match js/version.js (checked by tests).
-const VERSION = 'clipcut-0.9.2';
+const VERSION = 'clipcut-0.10.0';
 // Libraries keep their own cache from release to release, so an update does not download 32 MB again.
 // Raise the number when a file in vendor/ changes under the same name.
 const VENDOR = 'clipcut-vendor-1';

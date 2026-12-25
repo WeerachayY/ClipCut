@@ -21,10 +21,10 @@ export function cleanJobName(typed, previous) {
 }
 
 /** Numbers shown on a job card. `videos` need {duration}; `edit` is the cut-point model from cuts.js. */
-export function jobSummary({ videos = [], edit }) {
+export function jobSummary({ videos = [], edit, arrange = null }) {
   const duration = videos.reduce((a, v) => a + (v.duration || 0), 0);
   if (!duration || !edit) return { files: videos.length, duration, cut: 0, kept: duration, marks: 0, parts: 1 };
-  const cut = piecesOf(edit, duration).filter((p) => p.status === 'delete').reduce((a, p) => a + (p.end - p.start), 0);
+  const cut = piecesOf(edit, duration).filter((p) => p.status === 'delete' || arrange?.off?.[p.key]).reduce((a, p) => a + (p.end - p.start), 0);
   const parts = toPlanInput(edit, duration).splits.length + 1;
   return { files: videos.length, duration, cut, kept: Math.max(0, duration - cut), marks: edit.marks.filter((m) => m.origin !== 'file').length, parts };
 }
@@ -64,7 +64,8 @@ export function matchFiles(saved = [], files = []) {
   const matched = [];
   const missing = [];
   for (const sv of saved) {
-    const f = pool.get(`${sv.name}|${sv.size}`)?.shift();
+    const same = pool.get(`${sv.name}|${sv.size}`);
+    const f = same?.length > 1 ? same.shift() : same?.[0]; // the same recording can be on the timeline twice
     if (f) matched.push(f); else missing.push(sv.name);
   }
   return { matched, missing };

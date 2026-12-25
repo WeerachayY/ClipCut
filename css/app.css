@@ -33,6 +33,8 @@
   --wave-bg: #1C2550;
   --wave-quiet: #0A0D1A;
   --clip-strip: #2B3A78;
+  --clip-off: #30343F;
+  --clip-veil: rgba(11, 13, 20, .74);
   --clip-text: #7454D6;
   --clip-pic: #2C6FC4;
   --clip-audio: #1D8568;
@@ -195,6 +197,10 @@ body[data-screen=edit] { overflow: hidden; }
 .add-tile strong { font-weight: 500; font-size: 13.5px; }
 .add-tile span:last-child:not(.icon) { color: var(--ink-3); font-size: 12px; }
 .rows { display: grid; gap: 2px; }
+.rows.short { max-height: 190px; overflow-y: auto; }
+.order { display: flex; align-items: center; gap: 2px; color: var(--ink-2); font-size: 13px; }
+.order > span:first-child { flex: 1; }
+.captions { display: grid; gap: 6px; padding: 2px 0 6px; }
 .row { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 36px; padding: 5px 8px; border-radius: 7px; text-align: left; font-size: 13.5px; }
 .row > .icon { color: var(--ink-3); }
 button.row:hover, .on > .row { background: var(--raised); }
@@ -316,6 +322,7 @@ button.tl-head[aria-pressed=true] { color: var(--bad); }
 .tl-playhead { position: absolute; left: 0; top: 0; bottom: 0; width: 0; pointer-events: none; z-index: 3; }
 .tl-playhead::before { content: ''; position: absolute; left: -.75px; top: 0; bottom: 0; width: 1.5px; background: #fff; }
 .tl-cap { position: sticky; display: block; top: 6px; left: 0; width: 11px; height: 13px; margin-left: -5.5px; background: #fff; border-radius: 3px 3px 6px 6px; }
+.tl-name { position: absolute; left: 0; top: 0; z-index: 6; min-height: 26px; padding: 2px 9px; font-size: 12.5px; background: #0F1220; border-color: var(--accent); box-shadow: 0 6px 20px rgba(0, 0, 0, .5); }
 .tl-guide { position: absolute; left: 0; top: 0; bottom: 0; width: 0; border-left: 1px solid #FF5DB1; opacity: 0; pointer-events: none; z-index: 2; }
 .tl-guide.on { opacity: 1; }
 .tl-tip { position: absolute; left: 0; top: 0; padding: 3px 9px; border-radius: 6px; background: #353C54; font-size: 12px; white-space: nowrap; opacity: 0; pointer-events: none; z-index: 4; box-shadow: 0 4px 14px rgba(0, 0, 0, .4); }

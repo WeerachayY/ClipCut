@@ -34,13 +34,14 @@
   speed: 'fast' | 'slow',          // fast = ไม่ encode ภาพใหม่ (แอปจะเช็คเพดาน 1.9 GB ให้)
   experimental: false,
   snapToKeyframes: true,           // true เมื่อ copy ภาพ (ต้องเริ่มทุกชิ้นที่ keyframe); false = ตัดตรงจุด (ต้อง encode ใหม่)
-  needsStreamInfo: false,          // true ถ้าต้องรู้ว่าไฟล์มีเสียงไหม (จะได้ hasAudio)
+  needsStreamInfo: false,          // true ถ้าต้องรู้ว่าไฟล์มีเสียงไหม หรือภาพขนาดเท่าไร (จะได้ sound, sizes)
   media: 'video',                  // 'audio' = ใช้กับงานไฟล์เสียง (mp3/m4a/wav); ไม่ใส่ = วิดีโอ
   outputExtension: 'mp4',          // หรือ (timeline) => 'mp3' ถ้านามสกุลตามไฟล์ต้นฉบับ (timeline.ext)
   options: [ { key, label, type: 'select', default, choices: [{ value, label }] } ],
   // listPath : ffconcat ของชิ้นที่เก็บไว้ (เหมาะกับ -c copy)
   // segments : [{ fileIndex, inpoint, outpoint|null }] ใช้คู่กับ inputPaths[fileIndex] (เหมาะกับการ encode ใหม่แบบตัดเป๊ะ)
-  buildArgs({ listPath, outPath, options, segments, inputPaths, hasAudio }) { return [ ...ffmpeg args... ]; },
+  // sound, sizes : ของไฟล์ต้นฉบับแต่ละไฟล์ (มีเสียงไหม, { width, height }) เมื่อ needsStreamInfo
+  buildArgs({ listPath, outPath, options, segments, inputPaths, sound, sizes }) { return [ ...ffmpeg args... ]; },
 }
 ```
 
@@ -51,10 +52,14 @@
 แผนส่งออกมาจาก `app.build({ snap, separate })` ซึ่งเลือกใช้ `buildPlan` (ลำดับเดิม) หรือ `buildClipPlan` (สลับลำดับแล้ว
 หรือแยกคลิปละไฟล์) ใน `js/core/plan.js` ทั้งสองคืนรูปเดียวกัน วิธีส่งออกและไฟล์ที่ได้เพิ่มจึงไม่ต้องรู้ว่าเป็นแบบไหน
 
+`app.build()` คืน `{ plan, program, compose, skipped }`: ท่อนที่ “ไม่เอา” ถูกถอดออกแล้ว (`skipped` คือรายการนั้น)
+และ `compose` มีซับบนภาพเป็นคลิปข้อความแล้ว จึงใช้ `compose` จากตรงนี้ ไม่ใช่จาก `store`
+
 **สิ่งที่ใส่เพิ่มบน timeline** (ข้อความ ภาพ เพลง ความเร็ว) วิธีส่งออกบอกว่ารองรับด้วย 3 ฟิลด์:
 
 ```js
-  handles: ['audio', 'speed', 'visual'], // รองรับอะไรบ้าง: เพลง/ระดับเสียง, ความเร็ว, ข้อความ/ภาพซ้อน
+  handles: ['audio', 'speed', 'visual', 'mixed'], // รองรับอะไรบ้าง: เพลง/ระดับเสียง, ความเร็ว, ข้อความ/ภาพซ้อน/ซับ,
+                                         // ไฟล์ต้นฉบับที่ขนาดภาพหรือชนิดต่างกันในไฟล์ผลลัพธ์เดียว
                                          // ไม่ใส่ = ไม่ได้สักอย่าง → ปุ่มถูกปิดพร้อมเหตุผลเมื่องานมีสิ่งนั้น
   render: 'gpu' | 'audio',               // เมื่อมีสิ่งเหล่านั้น: เรนเดอร์ด้วย js/render/export-program.js ทางไหน
                                          // ไม่ใส่ (แต่ handles มี 'audio') = copy-mix: คัดลอกภาพเดิม ผสมเสียงใหม่
@@ -218,11 +223,15 @@ export default {
   needs: 'audio',
   ffmpegOutput(outPath) { return ['-map', '0:a:0', '-af', '...', '-f', 'f32le', outPath]; },
   collect({ bytes, file }) { return ...; },               // แปลงไฟล์ที่ ffmpeg เขียน (ต่อไฟล์วิดีโอ)
-  combine(perFile, duration) { return { ... }; },         // รวมทุกไฟล์เป็นข้อมูลบน timeline เดียว
+  combine(perFile, duration) { return { ... }; },         // ข้อมูลของไฟล์เดียวบนเวลาของไฟล์นั้น
+  join(list, files, duration) { return { ... }; },        // ต่อข้อมูลของหลายไฟล์เป็น timeline เดียว (list[i] = null: ยังไม่ได้วัด)
+  split(layer, file) { return { ... } | null; },          // กลับกัน: เอาเฉพาะของไฟล์เดียวออกจากที่เก็บไว้กับงาน
   rate: 1000, isSilent(levels) { ... },                   // ไม่บังคับ: layer ที่เป็นระดับเสียง ถ้า ffmpeg อ่านไม่ได้หรือได้แต่ความเงียบ
                                                           // แอปวัดด้วยตัวถอดรหัสของ browser ให้แทน (js/media/levels.js)
 }
 ```
+
+แอปวัด **ทีละไฟล์** และจำไว้ตามไฟล์ เมื่อเพิ่มคลิปจึงฟังเฉพาะไฟล์ใหม่ แล้วต่อกันด้วย `join`
 
 ข้อมูลอยู่ใน `store.layers[id]` (ใช้ `app.validLayers()` เพื่อเอาเฉพาะที่ตรงกับวิดีโอชุดปัจจุบัน)
 
@@ -238,6 +247,8 @@ export default {
   async parse(file) { return { lines: [{ tau, tauEnd?, speaker, text }] }; },   // tau = วินาทีตามที่เขียนในไฟล์, tauEnd ถ้าไฟล์มีเวลาจบ
 }
 ```
+
+งานที่มีหลายไฟล์ บรรทัดอาจผูกกับไฟล์ใดไฟล์หนึ่ง (`line.file`) ใช้ `app.spans()` เพื่อเอาบรรทัดบนเวลาของ timeline เสมอ
 
 แอปตัดบรรทัดซ้ำ (bot ถอดความชอบส่งประโยคเดิมซ้ำ) และเรียงเวลาให้เอง ฟังก์ชันช่วยอยู่ใน
 `js/plugins/transcript/common.js` (`parseBracketLines` สำหรับรูปแบบ `[00:01:34] ชื่อ: ข้อความ`) และ `js/io/unzip.js` สำหรับไฟล์ Office
@@ -260,6 +271,7 @@ compose (core/compose.js): แทร็กและคลิปบนเวล�
   เช่น `addClip`, `moveClip`, `trimClip`, `splitClip`, `updateClip`, `setSpeed` UI เรียก `app.commitWork({ compose })`
   ซึ่งทำ undo ให้ (ส่ง `{ live: true }` ระหว่างลาก แล้ว `app.endDrag()` ตอนปล่อย = ย้อนกลับได้ในครั้งเดียว)
 - **วิดีโอหลัก** แก้ผ่าน `js/core/maintrack.js` เท่านั้น ฟังก์ชันรับและคืน “work” `{ edit, arrange, compose }`
+  ไฟล์ที่เพิ่มทีหลังต่อท้ายเวลาของต้นฉบับเสมอ (จุดตัดเดิมจึงไม่ขยับ) แล้ว `arrange.order` บอกว่าอยู่ตรงไหนบน timeline
   `settleMain()` พาความเร็ว ชื่อ ข้อความ เพลง และตำแหน่งเล่นไปกับเนื้อหาเดิมหลังตัดหรือสลับ
 - **ภาพหนึ่งเฟรม** วาดโดย `drawFrame()` ใน `js/render/draw.js` ทั้งภาพตัวอย่าง (`js/ui/program-player.js`)
   และตอนส่งออก (`js/render/gpu.js`) สิ่งที่เห็นจึงตรงกับไฟล์ที่ได้
@@ -305,6 +317,8 @@ compose (core/compose.js): แทร็กและคลิปบนเวล�
 | `ed.compose()`, `ed.clips()`, `ed.gaps()`, `ed.program()` | สิ่งที่ใส่เพิ่ม, คลิปหลัก, ช่วงที่ตัดออก, program |
 | `ed.player.T`, `ed.source()`, `ed.seek(T)`, `ed.play(T)` | ตำแหน่งเล่นบนผลลัพธ์ / บนต้นฉบับ, ไปที่, เล่นจาก |
 | `ed.select({ type, id หรือ key })`, `ed.selection()` | สิ่งที่เลือก: `clip` (ใส่เพิ่ม), `piece` (คลิปหลัก), `gap` (จุดที่ตัดออก) |
+| `ed.addItems([{ file, handle? }], { T, zone, before })`, `ed.pickAny()` | เพิ่มไฟล์ชนิดใดก็ได้ แอปเลือกที่วางตามชนิด, เปิดหน้าต่างเลือกไฟล์ |
+| `ed.toggleOff(key)`, `ed.moveTo(key, 'first' \| 'prev' \| 'next' \| 'last')` | ไม่เอา/เอากลับ, ย้ายคลิปหลัก |
 | `ed.bands(list)` | ระบายช่วงบน timeline เช่น ช่วงที่กำลังจะตัด (เวลาของต้นฉบับ) |
 
 ### เพิ่มแผงในเมนูซ้าย
@@ -318,7 +332,7 @@ const notes = {
   mount(body, ed) {
     body.append(h('header.panel-head', h('h2', 'โน้ต')), h('button.btn', { onclick: () => ed.addText('plain') }, 'ใส่ข้อความ'));
     return {
-      update() {},     // งานเปลี่ยน (ไม่บังคับ)
+      update() {},     // งานเปลี่ยน (ไม่บังคับ) ถูกเรียกบ่อย วาดใหม่เฉพาะเมื่อข้อมูลเปลี่ยน: whenChanged() ในไฟล์เดียวกัน
       time(T) {},      // ตำแหน่งเล่นเปลี่ยน (ไม่บังคับ)
       remove() {},     // กด Delete ขณะแผงเปิดอยู่: คืน true ถ้าจัดการแล้ว (ไม่บังคับ)
       dispose() {},    // ปิดแผง (ไม่บังคับ)

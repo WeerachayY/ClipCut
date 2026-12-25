@@ -5,7 +5,7 @@ export default {
   media: 'video',
   render: 'audio',
   renderOnly: true,
-  handles: ['audio', 'speed', 'visual'],
+  handles: ['audio', 'speed', 'visual', 'mixed'],
   label: 'เฉพาะเสียง',
   description: 'm4a, mp3 หรือ wav',
   speed: 'fast',

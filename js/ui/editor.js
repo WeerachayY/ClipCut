@@ -18,12 +18,17 @@ import * as K from '../core/compose.js';
 import * as M from '../core/maintrack.js';
 import { locate, toProgram } from '../core/program.js';
 import { nextSoundEdge } from '../core/textedit.js';
+import { setClipName, setClipOn } from '../core/arrange.js';
+import { captionClips } from '../core/captions.js';
+import { canPickFiles, pickMedia, itemsFromDrop, isRecording, isTranscript } from '../io/folder.js';
 
 const SHORTCUTS = [
   ['ตัด', [
     ['Ctrl + B หรือ C', 'แบ่งคลิปตรงตำแหน่งเล่น'],
     ['Q / W', 'ลบส่วนซ้าย / ขวาของตำแหน่งเล่น'],
     ['Delete', 'ลบสิ่งที่เลือก'],
+    ['X', 'ไม่เอาท่อนนี้ / เอากลับ (ยังอยู่บน timeline แต่ไม่ส่งออก)'],
+    ['F2', 'ตั้งชื่อ (หรือดับเบิลคลิกที่ชื่อ)'],
     ['Ctrl + D', 'ทำซ้ำข้อความ ภาพ หรือเสียง'],
     ['Ctrl + Z / Ctrl + Shift + Z', 'ย้อนกลับ / ทำซ้ำ'],
     ['T', 'ใส่ข้อความ'],
@@ -58,6 +63,8 @@ export function mount(root, app) {
   const audioOnly = tl.kind === 'audio';
   const fps = tl.fps || 30;
   let sel = null; // {type:'clip', id} | {type:'piece', key} | {type:'gap', id}
+  const { resume } = app; // where the editor was, when it opens again for another set of recordings
+  app.resume = null;
 
   // ---------- the work, and what is computed from it ----------
   const work = () => { const s = store.get(); return { edit: s.edit, arrange: s.arrange, compose: s.compose || K.emptyCompose() }; };
@@ -77,7 +84,19 @@ export function mount(root, app) {
   const D = () => program().duration;
   const layer = () => app.validLayers().waveform || null;
   const clip = (id) => compose().clips.find((c) => c.id === id) || null;
-  const mediaLength = (c) => (c.kind === 'video' || c.kind === 'audio' ? app.assets.get(c.asset)?.duration ?? Infinity : Infinity);
+  const { mediaLength } = app;
+  /** Main clips marked "ไม่เอา": playing jumps over them. */
+  const skipped = () => new Set(now().clips.filter((c) => c.off).map((c) => c.key));
+  let seen = { key: null };
+  /** The composition as the picture shows it: with the transcript as captions when that is on. */
+  function shownCompose() {
+    const s = store.get();
+    const c = compose();
+    if (audioOnly || !c.captions?.on) return c;
+    const key = [c, s.transcript, s.anchors, s.anchorMode, program()];
+    if (!seen.key || key.some((v, i) => v !== seen.key[i])) seen = { key, compose: { ...c, clips: [...c.clips, ...captionClips(c.captions, program(), app.spans())] } };
+    return seen.compose;
+  }
   const source = () => locate(program(), player.T)?.src ?? 0;
 
   // ---------- steps and clocks ----------
@@ -174,7 +193,12 @@ export function mount(root, app) {
     },
     onReorder: (key, before) => { main((w) => ({ arrange: M.moveClipBefore(w, key, before, SRC) })); },
     onMute: () => { const v = compose().mainVolume ?? 1; change((c) => ({ ...c, mainVolume: v > 0 ? 0 : 1 })); },
-    onDropFiles: (files, T) => addFiles(files, Math.min(T, D())),
+    onDropFiles: (dt, at) => itemsFromDrop(dt).then((items) => addItems(items, { ...at, T: Math.min(at.T, D()) })),
+    onRename: (s, name) => {
+      if (s.type === 'piece') main((w) => ({ arrange: setClipName(w.arrange, s.key, name) }));
+      else change((c) => K.updateClip(c, s.id, { name: name.replace(/\s+/g, ' ').trim() || undefined }));
+    },
+    onEditText: (id) => { select({ type: 'clip', id }); const ta = inspBody.querySelector('textarea'); ta?.focus(); ta?.select(); },
   });
 
   /** Program time of a clip's edge if that edge were at source time t (t may lie in removed material next to it). */
@@ -203,6 +227,7 @@ export function mount(root, app) {
   const undoBtn = tool('undo', 'ย้อนกลับ · Ctrl Z', () => app.undo());
   const redoBtn = tool('redo', 'ทำซ้ำ · Ctrl Shift Z', () => app.redo());
   const delBtn = tool('trash', 'ลบสิ่งที่เลือก · Delete', () => remove(), h('span', 'ลบ'));
+  const offBtn = tool('ban', 'ไม่เอาท่อนนี้: ข้ามตอนเล่นและส่งออก · X', () => toggleOff(), h('span', 'ไม่เอา'));
   const snapBtn = tool('magnet', 'ดูดเข้าหาขอบคลิป · N', () => toggleSnap(), null, '.on');
   const more = menuButton(icon('more', 18), () => [
     { head: 'ปุ่ม ← → ขยับทีละ' },
@@ -219,13 +244,13 @@ export function mount(root, app) {
       tool('cutHere', 'แบ่งตรงตำแหน่งเล่น · Ctrl B', () => split(), h('span', 'แบ่ง')),
       tool('dropLeft', 'ลบส่วนซ้ายของตำแหน่งเล่น · Q', () => drop('left'), h('span', 'ลบซ้าย')),
       tool('dropRight', 'ลบส่วนขวาของตำแหน่งเล่น · W', () => drop('right'), h('span', 'ลบขวา')),
-      delBtn),
+      delBtn, offBtn),
     h('div.tools', snapBtn, h('span.sep'),
       tool('minus', 'ซูมออก · Ctrl −', () => timeline.zoomOut()), timeline.slider, tool('plus', 'ซูมเข้า · Ctrl +', () => timeline.zoomIn()),
       tool('fit', 'พอดีจอ · Ctrl 0', () => timeline.fit()), more));
 
   // ---------- the frame around it ----------
-  const jobName = h('button.job-title', { type: 'button', title: 'เปลี่ยนชื่องาน', onclick: rename });
+  const jobName = h('button.job-title', { type: 'button', title: 'เปลี่ยนชื่องาน', onclick: renameJob });
   const saved = h('span.saved');
   const header = h('header.ed-top',
     h('button.home-btn', { type: 'button', onclick: () => app.goHome(), 'aria-label': 'กลับหน้ารายการงาน', 'data-tip-below': 'งานทั้งหมด' }, icon('arrowLeft', 17), h('img', { src: './icons/favicon.svg', alt: '', width: 24, height: 24 })),
@@ -262,7 +287,7 @@ export function mount(root, app) {
     grab.addEventListener('pointerup', up);
   });
 
-  function rename() {
+  function renameJob() {
     const old = store.get().jobName;
     const input = h('input.job-title-input', { type: 'text', value: old, 'aria-label': 'ชื่องาน', maxlength: 120 });
     let done = false;
@@ -307,6 +332,31 @@ export function mount(root, app) {
     if (sel?.type === 'clip') { const { id } = sel; select(null); change((c) => K.removeClip(c, id)); return; }
     if (sel?.type === 'piece') { const { key } = sel; select(null); main((w) => ({ edit: M.removePiece(w.edit, key) })); return; }
     if (!sel) toast('คลิกเลือกคลิปที่จะลบก่อน');
+  }
+
+  /** Leave a main clip out of the result, or take it back. It stays on the timeline. */
+  function toggleOff(key = sel ? (sel.type === 'piece' ? sel.key : null) : locate(program(), player.T)?.seg.pieceKey) {
+    const c = now().clips.find((x) => x.key === key);
+    if (!c) { toast('ใช้กับคลิปหลัก ถ้าไม่เอาข้อความ ภาพ หรือเสียง ให้กดลบ'); return; }
+    main((w) => ({ arrange: setClipOn(w.arrange, key, c.off) }));
+    toast(c.off ? `เอา “${c.name}” กลับมาแล้ว` : `ไม่เอา “${c.name}” ข้ามตอนเล่นและส่งออก · กด X อีกครั้งเพื่อเอากลับ`);
+  }
+
+  function rename() {
+    if (sel?.type === 'clip' && clip(sel.id)?.kind === 'text') { inspBody.querySelector('textarea')?.focus(); return; }
+    if (sel?.type === 'clip' || sel?.type === 'piece') { timeline.rename(sel); return; }
+    toast('คลิกเลือกคลิปที่จะตั้งชื่อก่อน');
+  }
+
+  /** Move a main clip in the order: 'first' | 'prev' | 'next' | 'last'. */
+  function moveTo(key, where) {
+    const list = now().clips;
+    const i = list.findIndex((c) => c.key === key);
+    const before = { first: list[0], prev: list[i - 1], next: list[i + 2], last: null }[where]?.key ?? null;
+    if (i < 0 || before === key) return;
+    main((w) => ({ arrange: M.moveClipBefore(w, key, before, SRC) }));
+    const seg = program().parts.flatMap((p) => p.segments).find((x) => x.pieceKey === key);
+    if (seg) goTo = seg.progStart;
   }
 
   function duplicate() {
@@ -364,9 +414,51 @@ export function mount(root, app) {
 
   // ---------- adding ----------
   const ACCEPT = { image: 'image/png,image/jpeg,image/webp,image/gif', video: 'video/mp4,video/quicktime,video/webm,.mp4,.mov,.m4v,.webm', audio: 'audio/*,.mp3,.m4a,.aac,.wav,.ogg,.opus,.flac' };
-  const picker = h('input', { type: 'file', multiple: true, hidden: true, onchange: () => { const files = [...picker.files]; picker.value = ''; addFiles(files, player.T); } });
+  const picker = h('input', {
+    type: 'file', multiple: true, hidden: true,
+    onchange: () => {
+      const files = [...picker.files];
+      picker.value = '';
+      if (picker.dataset.kind) addFiles(files, player.T); else addItems(files.map((file) => ({ file })));
+    },
+  });
   hidden.append(picker);
+  /** Media laid over or under the main track. */
   const pick = (kind) => { picker.accept = ACCEPT[kind]; picker.dataset.kind = kind; picker.click(); };
+  /** Anything: the kind of file decides where it goes. With file handles where possible, so the job can be reopened. */
+  async function pickAny() {
+    if (!canPickFiles()) { picker.accept = `${ACCEPT.video},${ACCEPT.audio},${ACCEPT.image},.srt,.vtt,.docx,.txt`; picker.dataset.kind = ''; picker.click(); return; }
+    let items;
+    try { items = await pickMedia(); } catch (e) { if (e.name !== 'AbortError') toast(`เปิดไฟล์ไม่ได้: ${e.message}`, 'error'); return; }
+    await addItems(items);
+  }
+
+  /**
+   * Files from the button or a drop. Recordings join the main track, sound goes under it, pictures over it,
+   * captions and transcripts to "บทพูด". zone 'over' = dropped above the main track: video becomes picture in picture.
+   */
+  async function addItems(items, { T = player.T, zone = null, before = null } = {}) {
+    const texts = items.filter((x) => isTranscript(x.file.name));
+    const recordings = items.filter((x) => isRecording(x.file.name, tl.kind) && zone !== 'over' && !(audioOnly && zone === 'under'));
+    const rest = items.filter((x) => !texts.includes(x) && !recordings.includes(x));
+    const under = store.get().videos[locate(program(), T)?.seg.fileIndex]?.id || null;
+    const whose = zone ? { at: under } : { guess: under }; // captions dropped on a clip belong to it; from the button: ask
+    if (rest.length) await addFiles(rest.map((x) => x.file), T);
+    if (texts.length) pref.set('panel', 'words');
+    if (recordings.length) {
+      const ahead = before && now().clips.find((c) => c.key === before);
+      const b = busy(recordings.length > 1 ? `กำลังเพิ่ม ${recordings.length} คลิป…` : `กำลังเพิ่ม ${recordings[0].file.name}…`);
+      let keys = [];
+      try { keys = await app.addRecordings(recordings, { before }); } finally { b.close(); }
+      // from here on this editor is gone: another one is open for the longer timeline
+      if (keys.length) toast(`เพิ่ม ${keys.length > 1 ? `${keys.length} คลิป` : `“${recordings[0].file.name}”`} ${ahead ? `ไว้หน้า “${ahead.name}” แล้ว` : 'ไว้ท้ายสุดแล้ว'} ลากคลิปเพื่อย้ายที่`);
+    }
+    for (const x of texts) {
+      const n = await app.addTranscript(x.file, whose);
+      if (n) toast(`อ่าน “${x.file.name}” แล้ว ${n} บรรทัด`, 'success');
+    }
+    if (texts.length && !recordings.length) openPanel('words');
+  }
 
   /** Where a new clip of this length starts: at the playhead, moved back so it ends inside the video. */
   const startFor = (T, dur) => Math.max(0, Math.min(T, D() - Math.min(dur, D())));
@@ -412,8 +504,9 @@ export function mount(root, app) {
       }
     }
   }
-  stage.addEventListener('dragover', (e) => { if (e.dataTransfer?.types?.includes('Files')) { e.preventDefault(); e.stopPropagation(); } });
-  stage.addEventListener('drop', (e) => { if (!e.dataTransfer?.files?.length) return; e.preventDefault(); e.stopPropagation(); addFiles([...e.dataTransfer.files], player.T); });
+  // dropped anywhere else than on the timeline: the same as the button
+  editor.addEventListener('dragover', (e) => { if (e.dataTransfer?.types?.includes('Files')) { e.preventDefault(); e.stopPropagation(); } });
+  editor.addEventListener('drop', (e) => { if (!e.dataTransfer?.types?.includes('Files')) return; e.preventDefault(); e.stopPropagation(); itemsFromDrop(e.dataTransfer).then((items) => addItems(items)); });
 
   // ---------- selection ----------
   const sameSel = (a, b) => a === b || (!!a && !!b && a.type === b.type && (a.id ?? a.key) === (b.id ?? b.key));
@@ -425,9 +518,16 @@ export function mount(root, app) {
       showInspector();
       panel?.update?.();
     }
-    delBtn.disabled = !sel || sel.type === 'gap';
+    showTools();
     syncTimeline();
     player.draw();
+  }
+  function showTools() {
+    delBtn.disabled = !sel || sel.type === 'gap';
+    offBtn.disabled = !!sel && sel.type !== 'piece';
+    const off = sel?.type === 'piece' && !!now().clips.find((c) => c.key === sel.key)?.off;
+    offBtn.setAttribute('aria-pressed', String(off));
+    offBtn.lastChild.textContent = off ? 'เอากลับ' : 'ไม่เอา';
   }
   /** Pick the main clip that starts or ends at source time t (its key changes when its head is trimmed). */
   function pickSource(t, side) {
@@ -522,12 +622,12 @@ export function mount(root, app) {
     app, tl, audioOnly, player, assets: app.assets,
     work, program, compose, clip, mediaLength, layer, source, grid, fmt,
     clips: () => now().clips, gaps: () => now().gaps, selection: () => sel, step: () => unit.size, unitName: () => unit.name,
-    main, change, endDrag, select, pickSource, addText, pick, bands,
-    seek: (T) => player.seek(T), play: (T) => { player.seek(T); player.play(); }, redraw: () => { player.setCompose(compose(), app.assets, layer()); syncTimeline(); showInspector(); },
+    main, change, endDrag, select, pickSource, addText, pick, pickAny, addItems, toggleOff, moveTo, bands,
+    seek: (T) => player.seek(T), play: (T) => { player.seek(T); player.play(); }, redraw: () => { player.setCompose(shownCompose(), app.assets, layer()); syncTimeline(); showInspector(); },
     reinspect: () => showInspector(),
   };
   // what the inspector changes itself does not rebuild it (a field keeps its cursor, a slider its grip)
-  const edInspector = { ...ed, main: (...a) => { const r = main(...a); own = refs(); return r; }, change: (...a) => { change(...a); own = refs(); } };
+  const edInspector = { ...ed, main: (...a) => { const r = main(...a); own = refs(); return r; }, change: (...a) => { change(...a); own = refs(); }, toggleOff: (key) => { toggleOff(key); own = refs(); showTools(); } };
 
   let inspector = null;
   function showInspector() {
@@ -587,6 +687,7 @@ export function mount(root, app) {
     if (k === 'Home') return run(() => player.seek(0));
     if (k === 'End') return run(() => player.seek(D()));
     if (k === 'Delete' || k === 'Backspace') return run(remove);
+    if (k === 'F2') return run(rename);
     if (k === 'Escape') return run(() => { if (!panel?.escape?.()) select(null); });
     if (k === '?' || (shift && e.code === 'Slash')) return run(showKeys);
     if (e.code === 'Digit1') return run(() => soundEdge(-1));
@@ -595,6 +696,7 @@ export function mount(root, app) {
     if (letter === 'q') return run(() => drop('left'));
     if (letter === 'w') return run(() => drop('right'));
     if (letter === 'n') return run(toggleSnap);
+    if (letter === 'x') return run(() => toggleOff());
     if (letter === 't' && !audioOnly) return run(() => addText('plain'));
     if (letter === 'k') return run(() => { player.pause(); setRate(1); });
     if (letter === 'l') return run(() => { if (!player.playing) { setRate(1); player.play(); } else setRate(RATES[Math.min(RATES.length - 1, RATES.indexOf(player.speed) + 1)] || 1); });
@@ -608,7 +710,7 @@ export function mount(root, app) {
   function soundNote() {
     const p = store.get().measuring;
     if (p || app.measuring) return app.earsReady ? `กำลังฟังเสียง… ${Math.round((p?.ratio || 0) * 100)}%` : 'กำลังโหลดตัวอ่านเสียง (ครั้งแรกราว 32 MB)…';
-    return app.measureFailed ? 'อ่านเสียงในไฟล์นี้ไม่ได้ ลองกด ⋯ แล้วเลือก “ฟังเสียงในไฟล์ใหม่”' : '';
+    return '';
   }
   function syncTimeline() {
     const n = now();
@@ -637,16 +739,17 @@ export function mount(root, app) {
     badge.textContent = String(n);
   }
 
-  const watch = (s) => [s.edit, s.arrange, s.compose, s.layers, s.analysis, s.measuring, s.dismissed, s.transcript, s.anchors, s.anchorMode, s.detectorSettings, s.transcriptCandidates];
+  const watch = (s) => [s.edit, s.arrange, s.compose, s.layers, s.analysis, s.measuring, s.dismissed, s.transcript, s.anchors, s.anchorMode, s.detectorSettings, s.transcriptCandidates, s.nearby];
   let last = watch(store.get());
   let shown = program();
+  let drawn = shownCompose();
   const unsub = store.subscribe((st) => {
-    if (st.step !== 'edit') return;
+    if (st.step !== 'edit' || !editor.isConnected) return;
     showShell(st);
     const sig = watch(st);
     if (sig.every((v, i) => v === last[i])) return;
     const workChanged = sig.slice(0, 3).some((v, i) => v !== last[i]);
-    const composeChanged = sig[2] !== last[2] || sig[3] !== last[3];
+    const composeChanged = sig[3] !== last[3] || shownCompose() !== drawn;
     last = sig;
     if (sel?.type === 'clip' && !clip(sel.id)) sel = null;
     if (sel?.type === 'piece' && !now().clips.some((c) => c.key === sel.key)) sel = null;
@@ -656,15 +759,15 @@ export function mount(root, app) {
       // undo and redo have no place of their own to go to: stay on the same picture
       const T = goTo ?? M.follow(shown, program(), player.T);
       shown = program();
-      player.setProgram(shown);
+      player.setProgram(shown, skipped());
       player.seek(T);
     }
     goTo = null;
-    if (composeChanged) player.setCompose(compose(), app.assets, layer());
+    if (composeChanged) { drawn = shownCompose(); player.setCompose(drawn, app.assets, layer()); }
     syncTimeline();
     showTime();
     if (workChanged) { if (refs().every((v, i) => v === own[i])) inspector?.refresh?.(); else showInspector(); }
-    delBtn.disabled = !sel || sel.type === 'gap';
+    showTools();
     panel?.update?.();
   });
 
@@ -673,17 +776,23 @@ export function mount(root, app) {
   const ro2 = new ResizeObserver(() => timeline.resize());
   ro2.observe(timeline.el);
 
-  player.setProgram(shown);
-  player.setCompose(compose(), app.assets, layer());
-  player.seek(0);
+  player.setProgram(shown, skipped());
+  player.setCompose(drawn, app.assets, layer());
   showShell(store.get());
   openPanel(panelId);
-  select(null);
+  const known = (x) => (x?.type === 'piece' ? now().clips.some((c) => c.key === x.key) : x?.type === 'clip' && clip(x.id));
+  select(resume && known(resume.sel) ? resume.sel : null);
   showInspector();
+  if (resume) {
+    // the same scale as before, in pixels a second: a longer timeline does not make the clips jump
+    if (resume.snap === false) toggleSnap();
+    timeline.setZoom(resume.fitted ? 1 : resume.pps / timeline.fitPps);
+  }
+  player.seek(resume ? clamp(resume.T, 0, D()) : 0);
   app.measure();
-  if (window.clipcut) window.clipcut.editor = { ...ed, timeline, split, drop, remove, openPanel }; // for the console
+  if (window.clipcut) window.clipcut.editor = { ...ed, timeline, split, drop, remove, rename, openPanel }; // for the console
 
-  return () => {
+  const unmount = () => {
     if (window.clipcut) delete window.clipcut.editor;
     unsub();
     ro.disconnect();
@@ -694,4 +803,6 @@ export function mount(root, app) {
     stills?.dispose();
     player.dispose();
   };
+  unmount.view = () => ({ T: player.T, pps: timeline.pps, fitted: timeline.zoom <= 1.001, snap: timeline.snapOn, sel });
+  return unmount;
 }

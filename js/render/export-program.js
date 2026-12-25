@@ -132,7 +132,7 @@ export async function exportProgram({ mode, program, plan, timeline, files, comp
   return results;
 }
 
-/** What a composition asks of the export: subset of ['audio', 'speed', 'visual']. */
+/** What a composition asks of the export: subset of ['audio', 'speed', 'visual'] ('mixed' comes from isMixed). */
 export function needsOf(compose, program, kind) {
   const out = [];
   if (hasAudioMix(compose)) out.push('audio');
@@ -140,3 +140,6 @@ export function needsOf(compose, program, kind) {
   if (kind === 'video' && compose?.clips?.some((c) => c.kind !== 'audio')) out.push('visual');
   return out;
 }
+
+/** True when a file to be made joins recordings that were recorded in different ways (codec, size, sound). */
+export const isMixed = (plan, signature) => plan.parts.some((p) => new Set(p.segments.map((s) => signature(s.fileIndex)).filter(Boolean)).size > 1);

@@ -5,7 +5,8 @@ import { emptyArrange } from './arrange.js';
 import { emptyCompose } from './compose.js';
 import { defaultDetectorSettings } from './registry.js';
 import { emptyEdit, fromLegacy } from './cuts.js';
-export { newId } from './id.js';
+import { newId } from './id.js';
+export { newId };
 
 export const PROJECT_FILE = 'clipcut.project.json';
 export const PROJECT_VERSION = 2;
@@ -19,7 +20,7 @@ export function initialState() {
     videos: [],              // [{id,name,size,lastModified,file,url,duration,keyframes,kfSource,codec}]
     transcriptFile: null,    // File
     transcript: null,        // {fileName, parserId, lines:[{tau,speaker,text,idx}], removed}
-    otherFiles: [],          // names we ignored
+    nearby: [],              // [File] media that came with the job (its folder) but is not used in it
     anchors: [],             // [{id,tau,g,lineIdx}]
     anchorMode: 'linear',
     analysis: {},            // {detectorId: [{start,end}] global}
@@ -88,18 +89,17 @@ export function serializeProject(s) {
  */
 export function restoreProject(saved, videos) {
   if (!saved || saved.app !== 'clipcut') return null;
-  const byKey = new Map(videos.map((v) => [`${v.name}|${v.size}`, v]));
   const ordered = [];
   for (const sv of saved.videos || []) {
-    const v = byKey.get(`${sv.name}|${sv.size}`);
+    const same = videos.filter((v) => v.name === sv.name && v.size === sv.size);
+    const v = same.find((x) => !ordered.includes(x)) || same[0];
     if (!v) return null;
-    ordered.push(v);
+    ordered.push(ordered.includes(v) ? { ...v, id: newId('v') } : v); // the same file can be on the timeline twice
   }
-  const rest = videos.filter((v) => !ordered.includes(v));
   const duration = ordered.reduce((a, v) => a + (v.duration || 0), 0) || Infinity;
   const edit = saved.edit || fromLegacy(saved.cuts || [], saved.splits || [], duration);
   return {
-    videos: [...ordered, ...rest],
+    videos: ordered, // other videos in the folder are offered (state.nearby), not added
     anchors: saved.anchors || [],
     anchorMode: saved.anchorMode || 'linear',
     analysis: saved.analysis || {},

@@ -2,10 +2,8 @@
 import { h, clear, icon, toast } from './dom.js';
 import { fold, segmented, choice, tick } from './controls.js';
 import { exportProfiles, exportExtras } from '../core/registry.js';
-import { mapLines } from '../core/analysis.js';
-import { lineSpans } from '../core/textedit.js';
 import { estimatePartBytes } from '../core/plan.js';
-import { exportProgram, needsOf } from '../render/export-program.js';
+import { exportProgram, needsOf, isMixed } from '../render/export-program.js';
 import { gpuSupport } from '../render/gpu.js';
 import { emptyArrange, setClipOn, setClipName } from '../core/arrange.js';
 import { mainClips } from '../core/maintrack.js';
@@ -29,15 +27,16 @@ export function currentExport(app) {
   const st = app.store.get();
   const tl = app.timeline();
   const profs = profilesFor(exportProfiles(), tl);
-  const needs = needsOf(st.compose, app.build().program, tl.kind);
+  const separate = st.arrange?.mode === 'clips';
+  const as = app.build({ separate });
+  const needs = [...needsOf(as.compose, as.program, tl.kind), ...(isMixed(as.plan, app.signature) ? ['mixed'] : [])];
   const fits = (p) => needs.every((n) => (p.handles || []).includes(n));
   const wanted = profs.find((p) => p.id === st.exportProfile);
   const profile = wanted && fits(wanted) ? wanted : profs.find(fits) || profs[0];
-  const separate = st.arrange?.mode === 'clips';
-  const { plan, program } = app.build({ snap: profile.snapToKeyframes !== false, separate });
-  const viaProgram = needs.length > 0 || !!profile.renderOnly;
+  const { plan, program, compose, skipped } = app.build({ snap: profile.snapToKeyframes !== false, separate });
+  const viaProgram = needs.some((n) => n !== 'mixed') || !!profile.renderOnly;
   const options = optionsOf(st, profile);
-  return { st, tl, profs, profile, plan, program, needs, fits, viaProgram, options, separate, ext: outputExtension(profile, tl, options) };
+  return { st, tl, profs, profile, plan, program, compose, skipped, needs, fits, viaProgram, options, separate, ext: outputExtension(profile, tl, options) };
 }
 
 /** Side files (captions, report…): which are on, with their options. */
@@ -51,9 +50,8 @@ function extrasState(st, ctx) {
 }
 
 /** `program`: given when speed changes moved the times (captions follow the program, not the plain plan). */
-function extrasContext(st, tl, plan, base, names, program = null) {
-  const spans = st.transcript ? lineSpans(mapLines(st.transcript, st.anchors, st.anchorMode), tl.duration) : [];
-  return { plan, program, timeline: tl, base, fileBase: safeName(base) || 'video', names, spans, transcript: st.transcript };
+function extrasContext(app, st, tl, plan, base, names, { program = null, skipped = [] } = {}) {
+  return { plan, program, skipped, timeline: tl, base, fileBase: safeName(base) || 'video', names, spans: app.spans(), transcript: st.transcript };
 }
 
 /** Opens the dialog; resolves when it is closed. */
@@ -105,8 +103,6 @@ export function openExport(app, { poster } = {}) {
     const short = plan.warnings.filter((w) => w.type === 'ineffective-cut').length;
     if (short) out.push(h('p.note.warn', `มี ${short} ช่วงที่สั้นเกินกว่าจะตัดแบบไม่บีบอัด จะยังอยู่ในไฟล์ `, exact ? h('button.link', { type: 'button', onclick: () => set({ exportProfile: exact.id, exportOptions: {} }) }, `ใช้ “${exact.label}” แทน`) : null));
     plan.warnings.filter((w) => w.type !== 'ineffective-cut').forEach((w) => out.push(h('p.note.warn', w.message)));
-    const st = store.get();
-    if (st.compat && !st.compat.ok && profile.speed === 'fast' && !profile.render) out.push(h('p.note.warn', 'แต่ละไฟล์บันทึกด้วยการตั้งค่าต่างกัน ถ้าไฟล์ที่ได้เล่นไม่ปกติ ให้เลือกแบบตัดเป๊ะ'));
     if (!audio && !tl.hasKeyframes && plan.snapped === false && profile.speed === 'fast' && !profile.render) out.push(h('p.note.warn', 'อ่านตำแหน่ง keyframe ไม่ได้ ภาพอาจกระตุกสั้น ๆ ที่รอยตัด'));
     if (profile.render === 'gpu' && gpu && !gpu.ok) out.push(h('p.note.warn', gpu.reason));
     if (profile.speed === 'fast' && !profile.render && plan.parts.some((p) => estimatePartBytes(p, tl) > MAX_OUTPUT_BYTES)) out.push(h('p.note.warn', 'บางไฟล์จะใหญ่เกิน 1.9 GB ซึ่ง browser สร้างไม่ได้ แบ่งเป็นหลายไฟล์ หรือเลือกแบบตัดเป๊ะ'));
@@ -130,7 +126,7 @@ export function openExport(app, { poster } = {}) {
       : { exportProfile: profile.id, exportOptions: { [key]: value } });
     const files = mainClips(st, tl.duration).length;
     const names = c.plan.parts.map((p) => partFileName(base, p, c.plan.parts.length, c.ext));
-    const extras = extrasState(st, extrasContext(st, tl, c.plan, base, names));
+    const extras = extrasState(st, extrasContext(app, st, tl, c.plan, base, names));
     const setExtra = (id, patch) => set({ exportExtras: { ...(st.exportExtras || {}), [id]: { ...(st.exportExtras?.[id] || {}), ...patch } } });
     const top = form.scrollTop;
     clear(form,
@@ -140,8 +136,10 @@ export function openExport(app, { poster } = {}) {
         const on = p.id === profile.id;
         return h(`label.profile${on ? '.on' : ''}${ok ? '' : '.off'}`,
           h('input', { type: 'radio', name: 'profile', value: p.id, checked: on, disabled: !ok, onchange: () => set({ exportProfile: p.id, exportOptions: {} }) }),
-          h('span', h('strong', p.label), h('small', ok ? p.description : `ใช้ไม่ได้กับ${needs.filter((n) => !(p.handles || []).includes(n)).map((n) => ({ audio: 'เพลงและระดับเสียง', speed: 'ความเร็วที่ปรับไว้', visual: 'ข้อความหรือภาพซ้อน' }[n])).join(' และ ')}`)));
+          h('span', h('strong', p.label), h('small', ok ? p.description : `ใช้ไม่ได้กับ${needs.filter((n) => !(p.handles || []).includes(n)).map((n) => ({ audio: 'เพลงและระดับเสียง', speed: 'ความเร็วที่ปรับไว้', visual: 'ข้อความ ซับ หรือภาพซ้อน', mixed: 'คลิปที่ขนาดภาพหรือชนิดไฟล์ต่างกัน' }[n])).join(' และ ')}`)));
       })),
+      c.skipped.length && !separate ? h('p.hint.skips', `ข้าม ${c.skipped.length} ท่อนที่ไม่เอา: ${c.skipped.map((k) => k.name).join(', ')}`) : null,
+      c.skipped.length && profile.snapToKeyframes && profile.speed === 'fast' && !audio ? h('p.note.warn', 'แบบนี้จุดตัดคลาดได้ 1–2 วินาที ท่อนที่ไม่เอาอาจติดมานิดหน่อย ถ้าต้องไม่หลุดเลยให้ใช้ “ตัดเป๊ะ”') : null,
       profile.options?.length ? h('div.two', profile.options.map((o) => choice({ label: o.label, value: options[o.key], options: o.choices.map((x) => [x.value, x.label]), set: (v) => pickOption(o.key, v) }))) : null,
       files > 1 ? h('div.field', h('span.lab', h('span', 'ไฟล์')), segmented(separate ? 'each' : 'one', [['one', app.build().program.parts.length > 1 ? `ตามจุดที่แบ่งไว้ (${app.build().program.parts.length} ไฟล์)` : 'รวมเป็นไฟล์เดียว'], ['each', 'แยกคลิปละไฟล์']], (v) => setArrange((a) => ({ ...a, mode: v === 'each' ? 'clips' : 'cut' })), 'ไฟล์'), separate ? clipList(c) : null) : null,
       extras.length ? fold('ex-extras', `ไฟล์เสริม${extras.some((e) => e.on) ? ` · ${extras.filter((e) => e.on).length}` : ''}`, extras.map(({ x, available, on, options: o }) => h('div.extra',
@@ -219,7 +217,7 @@ export function openExport(app, { poster } = {}) {
         await Promise.race([app.measuring, new Promise((r) => setTimeout(r, 400))]);
       }
       if (mine.aborted) throw Object.assign(new Error(CANCELLED), { name: 'AbortError' });
-      const { profile, plan, program, viaProgram, options, needs } = currentExport(app);
+      const { profile, plan, program, compose, skipped, viaProgram, options, needs } = currentExport(app);
       const base = st.outputBase || defaultBase(st.videos);
       let writeOutput;
       let where = null;
@@ -245,9 +243,9 @@ export function openExport(app, { poster } = {}) {
       }
       const files = st.videos.map((v) => v.file);
       const res = viaProgram
-        ? await exportProgram({ mode: profile.render || 'copy-mix', program, plan, timeline: tl, files, compose: st.compose, assets: app.assets, profile, options, outputBase: base, writeOutput, openOutput, onProgress: show, signal: mine })
+        ? await exportProgram({ mode: profile.render || 'copy-mix', program, plan, timeline: tl, files, compose, assets: app.assets, profile, options, outputBase: base, writeOutput, openOutput, onProgress: show, signal: mine })
         : await runExport({ plan, timeline: tl, files, profile, options, outputBase: base, writeOutput, onProgress: show });
-      const ctx = extrasContext(st, tl, plan, base, res.map((r) => r.name), viaProgram && needs.includes('speed') ? program : null);
+      const ctx = extrasContext(app, st, tl, plan, base, res.map((r) => r.name), { program: viaProgram && needs.includes('speed') ? program : null, skipped });
       const side = [];
       for (const ex of extrasState(st, ctx).filter((e) => e.on)) {
         for (const f of ex.x.build({ ...ctx, options: ex.options })) {
@@ -289,7 +287,7 @@ export function openExport(app, { poster } = {}) {
   let resolveClosed;
   const closed = new Promise((r) => { resolveClosed = r; });
   // only what this dialog shows: an autosave tick must not rebuild a field being typed in
-  const WATCH = ['edit', 'arrange', 'compose', 'exportProfile', 'exportOptions', 'exportExtras', 'outputBase', 'compat', 'videos'];
+  const WATCH = ['edit', 'arrange', 'compose', 'exportProfile', 'exportOptions', 'exportExtras', 'outputBase', 'layers', 'videos'];
   let seen = WATCH.map((k) => store.get()[k]);
   const unsub = store.subscribe((st) => {
     const now = WATCH.map((k) => st[k]);

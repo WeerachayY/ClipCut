@@ -41,10 +41,12 @@ export async function runExport({ plan, timeline, files, profile, options, outpu
   const ff = ffmpeg.session();
   await ff.load((m) => onProgress?.({ part: 0, parts: parts.length, ratio: 0, speed: null, message: m }));
   const paths = await ff.mountInputs(files);
-  let hasAudio = true;
+  let sound = [];
+  let sizes = [];
   if (profile.needsStreamInfo) {
     const info = await readStreamInfo(files, ff);
-    hasAudio = info.every((streams) => streams.some((x) => x.startsWith('Audio')));
+    sound = info.map((streams) => streams.some((x) => x.startsWith('Audio')));
+    sizes = info.map((streams) => { const m = streams.find((x) => x.startsWith('Video'))?.match(/(\d{2,5})x(\d{2,5})/); return m ? { width: +m[1], height: +m[2] } : null; });
   }
   const results = [];
   const ext = outputExtension(profile, timeline);
@@ -91,7 +93,7 @@ export async function runExport({ plan, timeline, files, profile, options, outpu
       }
     } else {
       await ff.writeText(listPath, buildConcatList(part, (i) => paths[i]));
-      const args = profile.buildArgs({ listPath, outPath, options, segments: part.segments, inputPaths: paths, hasAudio });
+      const args = profile.buildArgs({ listPath, outPath, options, segments: part.segments, inputPaths: paths, sound, sizes });
       const { code, log } = await ff.run(args, { onTime: report });
       if (code !== 0) await fail(name, log, outPath);
     }

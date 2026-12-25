@@ -50,8 +50,8 @@ test('matching saved videos to picked files by name and size', () => {
   assert.deepEqual(r.matched.map((f) => f.name), ['b.mp4', 'a.mp4']);
   assert.deepEqual(r.missing, []);
   assert.deepEqual(matchFiles(saved, [{ name: 'a.mp4', size: 1 }, { name: 'b.mp4', size: 3 }]).missing, ['b.mp4']);
-  // two identical names: each saved entry takes its own file
-  assert.equal(matchFiles([{ name: 'x.mp4', size: 1 }, { name: 'x.mp4', size: 1 }], [{ name: 'x.mp4', size: 1 }]).missing.length, 1);
+  // the same recording twice on the timeline needs the file only once
+  assert.equal(matchFiles([{ name: 'x.mp4', size: 1 }, { name: 'x.mp4', size: 1 }], [{ name: 'x.mp4', size: 1 }]).missing.length, 0);
 });
 
 test('relative times in Thai', () => {
